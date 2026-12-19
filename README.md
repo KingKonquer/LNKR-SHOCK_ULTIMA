@@ -9,7 +9,7 @@ Inspired by the Nintendo Switch, Xbox Dashboard, and Steam Deck, **LNKR SHOCK UL
 ## ✨ Features
 
 - 📚 **Unified Game Library**  
-  Access all your games from a single organized dashboard.
+  Access all your games and apps from a single organized dashboard.
 
 - 🕹️ **Emulator Management**  
   Configure and manage your emulators with ease.
