@@ -1,4 +1,4 @@
-## Config.txt file for PAP (Plug-&-Play) EmulateTech:
+## Config.txt file for PAP (Plug-&-Play) EmulateTech (Not Finished):
 
 ProfileName=RetroArch
 Platforms=[NES,Dreamcast]
