@@ -359,8 +359,8 @@ class PlaceifyPage(QWidget):
         header.addStretch(1)
         for text, callback, primary in (
             ("Add files", self._add_files, False),
-            ("📁  New folder", self._new_folder, False),
-            ("＋  Import", self._import, True),
+            ("New folder", self._new_folder, False),
+            ("Import", self._import, True),
         ):
             button = QPushButton(text)
             if primary:
@@ -433,7 +433,7 @@ class PlaceifyPage(QWidget):
 
         controls = QHBoxLayout()
         controls.setSpacing(8)
-        self.shuffle_button = self._control("🔀", checkable=True)
+        self.shuffle_button = self._control("Shuffle", checkable=True)
         self.shuffle_button.toggled.connect(self.engine.set_shuffle)
         self.prev_button = self._control("⏮")
         self.prev_button.clicked.connect(self.engine.previous)
@@ -444,7 +444,7 @@ class PlaceifyPage(QWidget):
         self.play_button.clicked.connect(self._play_clicked)
         self.next_button = self._control("⏭")
         self.next_button.clicked.connect(lambda: self.engine.next())
-        self.loop_button = self._control("🔁", checkable=True)
+        self.loop_button = self._control("Repeat", checkable=True)
         self.loop_button.clicked.connect(self.engine.cycle_loop)
         controls.addStretch(1)
         for widget in (
@@ -455,7 +455,7 @@ class PlaceifyPage(QWidget):
         now_layout.addLayout(controls)
 
         volume_row = QHBoxLayout()
-        volume_row.addWidget(QLabel("🔊"))
+        volume_row.addWidget(QLabel("Volume"))
         self.volume = QSlider(Qt.Orientation.Horizontal)
         self.volume.setRange(0, 100)
         self.volume.setSingleStep(5)
@@ -516,7 +516,7 @@ class PlaceifyPage(QWidget):
                 button.setIconSize(QSize(52, 52))
                 button.setMinimumHeight(68)
             else:
-                button = QPushButton(f"📁   {sub.name}")
+                button = QPushButton(f"{sub.name}")
                 button.setMinimumHeight(58)
             button.clicked.connect(lambda checked=False, target=sub: self._open_folder(target))
             self._add_row(button, sub, is_folder=True)
@@ -747,7 +747,7 @@ class PlaceifyPage(QWidget):
             button.blockSignals(True)
             button.setChecked(value)
             button.blockSignals(False)
-        self.loop_button.setText({"off": "🔁", "all": "🔁", "one": "🔂"}[self.engine.loop])
+        self.loop_button.setText({"off": "Repeat", "all": "Repeat all", "one": "Repeat one"}[self.engine.loop])
         self.loop_button.setToolTip({"off": "Loop: off", "all": "Loop: all songs", "one": "Loop: this song"}[self.engine.loop])
         self._refresh_playing()
 

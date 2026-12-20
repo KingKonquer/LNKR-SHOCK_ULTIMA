@@ -22,25 +22,52 @@ class Theme:
     light: bool = False  # a light look: dark surfaces become pale, light text becomes dark
     aero: bool = False  # paints the glossy sky-and-bubbles scene (the secret Chudbait look)
     secret: bool = False  # hidden from the theme list until unlocked
+    ink: str | None = None  # light looks: the colour of the dark text (default: deep blue)
+    unlock: str = ""  # name of the achievement that unlocks this theme ("" = always available)
 
+
+DEFAULT_THEME = "Graphite"
 
 THEMES = (
+    # The first entry is the program's original palette (the others re-colour it).
     Theme("Emerald", "#5ee23f", (48, 112, 255)),
-    Theme("Ocean", "#3fa9f5", (20, 184, 166)),
-    Theme("Violet", "#a56bff", (255, 80, 200), bg_hue=262, bg_sat=1.0),
-    Theme("Sunset", "#ff8a3d", (255, 70, 110), bg_hue=18, bg_sat=0.75),
-    Theme("Rose", "#ff5c93", (170, 90, 255), bg_hue=335, bg_sat=0.75),
-    Theme("Gold", "#ffc83d", (255, 120, 40), bg_hue=38, bg_sat=0.6),
-    Theme("Crimson", "#ff4d4d", (255, 140, 60), bg_hue=0, bg_sat=0.7),
-    Theme("Arctic", "#7fe0ff", (130, 150, 255), bg_hue=200, bg_sat=1.1),
-    Theme("Mint", "#4fe3b0", (60, 160, 255), bg_hue=165, bg_sat=0.8),
-    Theme("Mono", "#e8e8e8", (150, 150, 150), bg_sat=0.0, bg_light=0.8),
-    Theme("AMOLED", "#2ee6d0", (46, 120, 230), bg_sat=0.0, bg_light=0.4),
+    Theme("Graphite", "#7aa2f7", (80, 100, 150), bg_hue=225, bg_sat=0.65, bg_light=1.2),
+    Theme("Midnight", "#6f8fff", (60, 70, 170), bg_hue=228, bg_sat=1.95, bg_light=1.5),
+    Theme("Lagoon", "#4fb3a9", (30, 110, 130), bg_hue=186, bg_sat=1.3, bg_light=1.12),
+    Theme("Forest", "#86b86f", (60, 110, 70), bg_hue=140, bg_sat=1.0, bg_light=1.2),
+    Theme("Ember", "#e08a4c", (150, 70, 40), bg_hue=18, bg_sat=1.15, bg_light=1.2),
+    Theme("Rosewood", "#d68a9c", (130, 60, 90), bg_hue=345, bg_sat=0.8, bg_light=1.2),
+    Theme("Amethyst", "#9a8cf2", (90, 70, 160), bg_hue=256, bg_sat=1.15, bg_light=1.35),
+    Theme("Mono", "#d9d9d9", (120, 120, 120), bg_sat=0.0, bg_light=0.8),
+    Theme("AMOLED", "#6fb7ad", (40, 80, 90), bg_sat=0.0, bg_light=0.32),
+    Theme("Sand", "#b36a38", (200, 160, 110), bg_hue=36, bg_sat=0.5, light=True, ink="#2f2822"),
+    Theme("Paper", "#3d6fd9", (150, 170, 220), bg_hue=220, bg_sat=0.4, light=True, ink="#1c2330"),
+    # secrets
     Theme("Chudbait", "#12b0f0", (126, 211, 33), bg_hue=200, bg_sat=0.8,
           light=True, aero=True, secret=True),
-    Theme("Terminal", "#39ff6a", (0, 255, 120), bg_hue=140, bg_sat=0.5, bg_light=0.35, secret=True),
-    Theme("Vaporwave", "#ff71ce", (1, 205, 254), bg_hue=285, bg_sat=1.0, bg_light=0.95, secret=True),
+    Theme("Terminal", "#8fd694", (40, 110, 60), bg_hue=140, bg_sat=1.3, bg_light=0.75, secret=True),
+    Theme("Vaporwave", "#d78fc6", (90, 120, 190), bg_hue=282, bg_sat=1.0, bg_light=1.2, secret=True),
+    Theme("Obsidian", "#c8a45e", (110, 90, 50), bg_hue=40, bg_sat=0.5, bg_light=1.0, secret=True),
+    Theme("Deep Sea", "#5fc6c0", (20, 90, 120), bg_hue=196, bg_sat=1.9, bg_light=0.9, secret=True),
+    Theme("Sakura", "#cf5c7e", (240, 170, 190), bg_hue=345, bg_sat=0.55,
+          light=True, ink="#3b2430", secret=True),
+    # themes earned through achievements
+    Theme("Aurora", "#6ee7b7", (40, 130, 110), bg_hue=165, bg_sat=1.4, bg_light=1.0, unlock="Getting started"),
+    Theme("Citrus", "#e6c84a", (150, 120, 30), bg_hue=52, bg_sat=0.7, bg_light=1.1, unlock="On a roll"),
+    Theme("Glacier", "#2a8fbd", (150, 190, 215), bg_hue=200, bg_sat=0.4, light=True, ink="#12303f", unlock="Explorer"),
+    Theme("Crimson Night", "#e5484d", (140, 30, 40), bg_hue=355, bg_sat=1.3, bg_light=0.9, unlock="Veteran"),
+    Theme("Gold Rush", "#f5c542", (150, 110, 20), bg_hue=42, bg_sat=0.6, bg_light=0.8, unlock="Completionist"),
+    Theme("Nebula", "#b48cff", (110, 60, 190), bg_hue=270, bg_sat=1.8, bg_light=0.85, unlock="Marathon"),
+    Theme("Moonlight", "#c7d2fe", (70, 90, 160), bg_hue=215, bg_sat=0.9, bg_light=0.7, unlock="Night owl"),
+    Theme("Daybreak", "#d9822b", (240, 190, 120), bg_hue=30, bg_sat=0.5, light=True, ink="#3a2a1a", unlock="Early bird"),
+    Theme("Custom", "#7aa2f7", (80, 100, 150), bg_hue=225, bg_sat=1.2, bg_light=1.0, unlock="Dedicated"),
 )
+
+# themes that were renamed or removed keep working for people who had them selected
+_ALIASES = {
+    "Ocean": "Lagoon", "Violet": "Amethyst", "Sunset": "Ember", "Rose": "Rosewood",
+    "Gold": "Ember", "Crimson": "Ember", "Arctic": "Midnight", "Mint": "Forest",
+}
 
 _BASE_ACCENT = "#5ee23f"
 _ACCENT_FAMILY = {
@@ -75,6 +102,20 @@ def _plain() -> bool:
     return _current is THEMES[0] and _look["radius"] == 1.0 and _look["font"] == 1.0
 
 
+def set_custom(accent: str, hue: float, light: float) -> None:
+    """Rebuild the user-made theme from an accent colour, a background hue and a brightness."""
+    global THEMES, _current
+    r, g, b = (int(accent[i : i + 2], 16) for i in (1, 3, 5))
+    custom = Theme(
+        "Custom", accent, (int(r * 0.6), int(g * 0.6), int(b * 0.6)),
+        bg_hue=float(hue), bg_sat=1.2, bg_light=float(light), unlock="Dedicated",
+    )
+    THEMES = tuple(custom if theme.name == "Custom" else theme for theme in THEMES)
+    if _current.name == "Custom":
+        _current = custom
+    _cache.clear()
+
+
 def names() -> list[str]:
     return [theme.name for theme in THEMES]
 
@@ -85,6 +126,7 @@ def current() -> Theme:
 
 def set_current(name: str) -> Theme:
     global _current
+    name = _ALIASES.get(name, name)
     _current = next((theme for theme in THEMES if theme.name == name), THEMES[0])
     _cache.clear()
     return _current
@@ -100,12 +142,27 @@ def _to_hex(hue: float, light: float, sat: float) -> str:
     return "#{:02x}{:02x}{:02x}".format(round(red * 255), round(green * 255), round(blue * 255))
 
 
+def _ink(theme: Theme, key: str) -> str:
+    """Dark text for a light theme: the original blue text colours, re-tinted to the theme's ink."""
+    mapped = _TEXT_MAP[key]
+    if theme.ink is None:
+        return mapped
+    cache_key = "ink:" + key
+    if cache_key not in _cache:
+        ink_hue, _ink_light, ink_sat = _to_hls(theme.ink)
+        _hue, light, _sat = _to_hls(mapped)
+        # keep the original lightness steps, but tinted with the ink's hue and saturation
+        shade = min(0.40, _ink_light + (light - 0.17))
+        _cache[cache_key] = _to_hex(ink_hue, shade, ink_sat)
+    return _cache[cache_key]
+
+
 def map_hex(value: str) -> str:
     """The current theme's version of one colour from the original palette."""
     key = value.lower()
     theme = _current
     if theme.light and key in _TEXT_MAP:
-        return _TEXT_MAP[key]
+        return _ink(theme, key)
     if theme is THEMES[0] or (key not in _ACCENT_FAMILY and key not in _SURFACES):
         return value
     if key in _cache:

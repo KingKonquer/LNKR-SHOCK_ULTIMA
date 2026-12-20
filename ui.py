@@ -1,7 +1,10 @@
+import csv
 import json
+import datetime as dt
 import math
 import os
 import random
+import re
 import shutil
 import sqlite3
 import sys
@@ -34,6 +37,8 @@ from PySide6.QtGui import (
     QCursor,
     QDesktopServices,
     QFont,
+    QIcon,
+    QMovie,
     QFontMetrics,
     QKeyEvent,
     QKeySequence,
@@ -52,6 +57,7 @@ from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
     QCheckBox,
+    QColorDialog,
     QComboBox,
     QDialog,
     QFileSystemModel,
@@ -63,6 +69,10 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QListWidget,
+    QFileDialog,
+    QPlainTextEdit,
+    QProgressBar,
+    QProgressDialog,
     QListWidgetItem,
     QMainWindow,
     QMessageBox,
@@ -83,7 +93,7 @@ from .controller import ControllerInput
 from .launcher import LaunchManager
 from .library import GameLibrary
 from .models import EmulatorProfile, Game
-from . import steam, themes, wifi
+from . import artwork, steam, themes, wifi
 from .pausing import bring_to_front, fit_windows, process_tree
 from .themes import map_hex, set_style
 from .storage import LibraryDatabase, StoredAccount
@@ -127,17 +137,17 @@ QToolTip {
     border: 1px solid #2c3a4d; border-radius: 8px; padding: 6px 10px;
 }
 QLabel[muted="true"] { color: #94a0b3; }
-QLabel[eyebrow="true"] { color: #7fe56a; font-size: 11px; font-weight: 800; }
+QLabel[eyebrow="true"] { color: #8f9bb0; font-size: 11px; font-weight: 700; }
 
 QPushButton {
-    background: rgba(255, 255, 255, 0.07);
+    background: rgba(255, 255, 255, 0.055);
     border: 2px solid transparent;
     border-radius: 14px;
-    padding: 10px 18px;
-    color: #f4f7fb;
+    padding: 9px 18px;
+    color: #e8eef8;
     font-weight: 600;
 }
-QPushButton:hover { background: rgba(255, 255, 255, 0.14); }
+QPushButton:hover { background: rgba(255, 255, 255, 0.11); }
 QPushButton:focus {
     background: rgba(94, 226, 63, 0.16);
     border: 2px solid #5ee23f;
@@ -145,7 +155,7 @@ QPushButton:focus {
 QPushButton:pressed { background: rgba(94, 226, 63, 0.28); }
 
 QPushButton[primary="true"] {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #86f361, stop:1 #3dc228);
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #7df05f, stop:1 #52dc3a);
     color: #04130a;
     border: 2px solid transparent;
     border-radius: 18px;
@@ -162,22 +172,20 @@ QPushButton[primary="true"]:focus {
 
 QPushButton[nav="true"] {
     background: transparent;
-    border: 0;
-    border-bottom: 3px solid transparent;
-    border-radius: 0;
-    padding: 8px 14px;
+    border: 2px solid transparent;
+    border-radius: 17px;
+    padding: 6px 18px;
     color: #8f9bb0;
-    font-size: 15px;
-    font-weight: 700;
+    font-size: 14px;
+    font-weight: 600;
 }
-QPushButton[nav="true"]:hover { color: #ffffff; background: transparent; }
+QPushButton[nav="true"]:hover { color: #ffffff; background: rgba(255, 255, 255, 0.06); }
 QPushButton[nav="true"]:focus {
     color: #ffffff;
-    background: rgba(94, 226, 63, 0.10);
-    border: 0;
-    border-bottom: 3px solid #9bf06d;
+    background: rgba(94, 226, 63, 0.12);
+    border: 2px solid #5ee23f;
 }
-QPushButton[nav="true"]:checked { color: #ffffff; border-bottom: 3px solid #5ee23f; }
+QPushButton[nav="true"]:checked { color: #ffffff; background: rgba(255, 255, 255, 0.11); }
 
 QPushButton[pill="true"] {
     background: rgba(255, 255, 255, 0.06);
@@ -253,19 +261,19 @@ QComboBox QAbstractItemView {
 }
 
 QScrollArea { border: 0; background: transparent; }
-QScrollBar:vertical { background: transparent; width: 10px; margin: 4px 2px; }
-QScrollBar::handle:vertical { background: rgba(255,255,255,0.18); border-radius: 4px; min-height: 40px; }
+QScrollBar:vertical { background: transparent; width: 8px; margin: 4px 2px; }
+QScrollBar::handle:vertical { background: rgba(255,255,255,0.14); border-radius: 3px; min-height: 40px; }
 QScrollBar::handle:vertical:hover { background: #5ee23f; }
-QScrollBar:horizontal { background: transparent; height: 10px; margin: 2px 4px; }
-QScrollBar::handle:horizontal { background: rgba(255,255,255,0.18); border-radius: 4px; min-width: 40px; }
+QScrollBar:horizontal { background: transparent; height: 8px; margin: 2px 4px; }
+QScrollBar::handle:horizontal { background: rgba(255,255,255,0.14); border-radius: 3px; min-width: 40px; }
 QScrollBar::handle:horizontal:hover { background: #5ee23f; }
 QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 
 QFrame[panel="true"] {
-    background: rgba(255, 255, 255, 0.045);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 20px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 22px;
 }
 
 QTreeView {
@@ -288,16 +296,16 @@ QCheckBox::indicator:checked { background: #5ee23f; border-color: #5ee23f; }
 QCheckBox:focus { color: #9bf06d; }
 """
 
-SECTIONS = ("Home", "Library", "Settings")
+SECTIONS = ("Home", "Library", "Achievements", "Settings")
 SETTINGS_TABS = (
-    ("General", "⚙  General settings"),
-    ("Appearance", "🎨  Appearance"),
-    ("Library", "📚  Library"),
-    ("Accounts", "👤  Accounts"),
-    ("Emulators", "🎮  Emulators"),
-    ("Profiles", "🛠  Profiles & collections"),
-    ("Steam", "🚀  Steam"),
-    ("Controller", "🕹  Controllers"),
+    ("General", "General"),
+    ("Appearance", "Appearance"),
+    ("Library", "Library"),
+    ("Accounts", "Accounts"),
+    ("Emulators", "Emulators"),
+    ("Profiles", "Profiles & collections"),
+    ("Steam", "Steam"),
+    ("Controller", "Controllers"),
 )
 
 
@@ -320,6 +328,69 @@ def section_title(text: str) -> QLabel:
     label = QLabel(text)
     set_style(label, "font-size: 21px; font-weight: 800;")
     return label
+
+
+def settings_card(title: str = "") -> tuple[QFrame, QVBoxLayout]:
+    """A calm settings card: a small heading, then rows separated by hairlines."""
+    card = panel()
+    layout = QVBoxLayout(card)
+    layout.setContentsMargins(26, 20, 26, 14)
+    layout.setSpacing(0)
+    layout._rows = 0  # type: ignore[attr-defined]
+    if title:
+        head = QLabel(title)
+        set_style(head, "font-size: 13px; font-weight: 700; color: #8f9bb0;")
+        layout.addWidget(head)
+        layout.addSpacing(4)
+    return card, layout
+
+
+def setting_row(card: QVBoxLayout, title: str, hint: str = "", control: QWidget | None = None):
+    """One line: the name (and a short hint) on the left, the control on the right."""
+    if getattr(card, "_rows", 0):
+        line = QFrame()
+        line.setFixedHeight(1)
+        set_style(line, "background: rgba(255, 255, 255, 0.06); border: 0;")
+        card.addWidget(line)
+    card._rows = getattr(card, "_rows", 0) + 1  # type: ignore[attr-defined]
+    row = QWidget()
+    row_layout = QHBoxLayout(row)
+    row_layout.setContentsMargins(0, 13, 0, 13)
+    row_layout.setSpacing(18)
+    text = QVBoxLayout()
+    text.setSpacing(2)
+    name = QLabel(title)
+    set_style(name, "font-size: 14px; font-weight: 600;")
+    text.addWidget(name)
+    if hint:
+        note = muted_label(hint)
+        note.setWordWrap(True)
+        set_style(note, "font-size: 12px;")
+        text.addWidget(note)
+    row_layout.addLayout(text, 1)
+    if control is not None:
+        row_layout.addWidget(control, 0, Qt.AlignmentFlag.AlignVCenter)
+    card.addWidget(row)
+    return control
+
+
+def toggle_row(card: QVBoxLayout, title: str, hint: str, checked: bool, handler) -> QCheckBox:
+    box = QCheckBox()
+    box.setAccessibleName(title)
+    box.setChecked(checked)
+    box.toggled.connect(handler)
+    setting_row(card, title, hint, box)
+    return box
+
+
+def button_row(card: QVBoxLayout, title: str, hint: str, *buttons: QPushButton) -> None:
+    holder = QWidget()
+    holder_layout = QHBoxLayout(holder)
+    holder_layout.setContentsMargins(0, 0, 0, 0)
+    holder_layout.setSpacing(8)
+    for button in buttons:
+        holder_layout.addWidget(button)
+    setting_row(card, title, hint, holder)
 
 
 def panel() -> QFrame:
@@ -461,13 +532,13 @@ class AmbientBackground(QWidget):
         green = QRadialGradient(
             QPointF(rect.width() * 0.10, -rect.height() * 0.05), rect.width() * 0.6
         )
-        green.setColorAt(0, accent_color(50))
+        green.setColorAt(0, accent_color(34))
         green.setColorAt(1, accent_color(0))
         painter.fillRect(rect, green)
         blue = QRadialGradient(
             QPointF(rect.width() * 0.98, rect.height() * 1.02), rect.width() * 0.5
         )
-        blue.setColorAt(0, glow_color(46))
+        blue.setColorAt(0, glow_color(30))
         blue.setColorAt(1, glow_color(0))
         painter.fillRect(rect, blue)
 
@@ -546,6 +617,142 @@ def _open_menu_for(widget: QWidget) -> None:
     opener = getattr(window, "_open_game_menu", None)
     if opener is not None:
         opener(widget.game.id)
+
+
+CARD_SHAPES = {"wide": (300, 170, 18), "square": (158, 158, 16), "hub": (200, 200, 22)}
+CARD_VIEWS = ("grid", "wide", "square", "hub", "list")
+
+
+class GameCard(QPushButton):
+    """A library card in another shape: wide (landscape), square, or hub (big, grows when selected)."""
+
+    focused = Signal(object)
+
+    def __init__(self, game: Game, open_game, shape: str = "wide") -> None:
+        super().__init__()
+        self.game = game
+        self.shape = shape
+        width, height, self._radius = CARD_SHAPES[shape]
+        scale = GameTile.SCALE
+        self._w, self._h = round(width * scale), round(height * scale)
+        self._pad = 22 if shape == "hub" else 8
+        art = None
+        if shape == "wide":
+            art = game.background_artwork_path or game.artwork_path
+        else:
+            art = game.artwork_path
+        self._source = QPixmap(art) if art else QPixmap()
+        self._pop = 0.0
+        self.setProperty("tile", True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setFixedSize(self._w + 2 * self._pad, self._h + 2 * self._pad)
+        self.setToolTip(game.title)
+        self.clicked.connect(lambda: open_game(game.id))
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.customContextMenuRequested.connect(lambda _pos: _open_menu_for(self))
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(150)
+        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._anim.valueChanged.connect(self._set_pop)
+
+    def _set_pop(self, value) -> None:
+        self._pop = float(value)
+        self.update()
+
+    def _animate(self) -> None:
+        target = 1.0 if (self.hasFocus() or self.underMouse()) else 0.0
+        self._anim.stop()
+        self._anim.setStartValue(self._pop)
+        self._anim.setEndValue(target)
+        self._anim.start()
+
+    def focusInEvent(self, event) -> None:
+        super().focusInEvent(event)
+        self._animate()
+        self.focused.emit(self.game)
+
+    def focusOutEvent(self, event) -> None:
+        super().focusOutEvent(event)
+        self._animate()
+
+    def enterEvent(self, event) -> None:
+        super().enterEvent(event)
+        self._animate()
+
+    def leaveEvent(self, event) -> None:
+        super().leaveEvent(event)
+        self._animate()
+
+    def paintEvent(self, event) -> None:
+        del event
+        game = self.game
+        pop = self._pop
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        grow = round(self._pad * (0.85 if self.shape == "hub" else 0.6) * pop)
+        art = self.rect().adjusted(self._pad - grow, self._pad - grow, -(self._pad - grow), -(self._pad - grow))
+        art_f = QRectF(art)
+        radius = float(self._radius)
+        clip = QPainterPath()
+        clip.addRoundedRect(art_f, radius, radius)
+        painter.setClipPath(clip)
+        if not self._source.isNull():
+            draw_cover(painter, self._source, art)
+        else:
+            draw_placeholder(painter, art, game.title)
+        if self.shape != "hub":
+            shade = QLinearGradient(0, art.top() + art.height() * 0.4, 0, art.bottom())
+            shade.setColorAt(0, QColor(5, 8, 12, 0))
+            shade.setColorAt(1, QColor(5, 8, 12, 225))
+            painter.fillRect(art, shade)
+            title_font = QFont(self.font())
+            title_font.setPixelSize(16 if self.shape == "wide" else 13)
+            title_font.setBold(True)
+            painter.setFont(title_font)
+            painter.setPen(QColor(map_hex("#ffffff")))
+            rect = QRect(art.left() + 14, art.bottom() - (46 if self.shape == "wide" else 32), art.width() - 28, 22)
+            painter.drawText(
+                rect,
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                QFontMetrics(title_font).elidedText(game.title, Qt.TextElideMode.ElideRight, rect.width()),
+            )
+            if self.shape == "wide":
+                small = QFont(self.font())
+                small.setPixelSize(12)
+                painter.setFont(small)
+                painter.setPen(QColor(map_hex("#b7c2d3")))
+                platform = game.platform or ("App" if game.kind == "executable" else "Game")
+                seconds = game.total_play_seconds or 0
+                line = f"{platform}  ·  {play_time(seconds)} played" if seconds else f"{platform}  ·  not played yet"
+                painter.drawText(
+                    QRect(art.left() + 14, art.bottom() - 26, art.width() - 28, 18),
+                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                    line,
+                )
+        if game.favorite:
+            star_font = QFont(self.font())
+            star_font.setPixelSize(15)
+            painter.setFont(star_font)
+            painter.setPen(QColor(map_hex("#ffd24a")))
+            painter.drawText(
+                QRect(art.right() - 30, art.top() + 6, 24, 24), Qt.AlignmentFlag.AlignCenter, "★"
+            )
+        painter.setClipping(False)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        if pop > 0.01:
+            painter.setPen(QPen(accent_color(int(255 * pop)), 3.5))
+            painter.drawRoundedRect(art_f.adjusted(1.75, 1.75, -1.75, -1.75), radius, radius)
+        else:
+            painter.setPen(QPen(QColor(255, 255, 255, 22), 1))
+            painter.drawRoundedRect(art_f.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius)
+
+
+def _card_width(view: str) -> int:
+    if view in CARD_SHAPES:
+        return round(CARD_SHAPES[view][0] * GameTile.SCALE) + 2 * (22 if view == "hub" else 8)
+    return GameTile.cell_width()
 
 
 class GameRow(QPushButton):
@@ -652,7 +859,7 @@ class CommandPalette(QDialog):
         layout.setContentsMargins(18, 18, 18, 18)
         layout.setSpacing(10)
         self.box = QLineEdit()
-        self.box.setPlaceholderText("🔍  Type a game, page, setting, theme or action…")
+        self.box.setPlaceholderText("Type a game, page, setting, theme or action…")
         self.box.textChanged.connect(self._filter)
         self.box.returnPressed.connect(self._run_current)
         layout.addWidget(self.box)
@@ -1143,57 +1350,105 @@ class FileExplorerDialog(QDialog):
 
 
 class ControllerKeyboardDialog(QDialog):
+    """On-screen keyboard for controller and touch use: letters, symbols, cursor keys."""
+
+    LETTERS = ("1234567890", "qwertyuiop", "asdfghjkl@", "zxcvbnm.,_")
+    SYMBOLS = ("!@#$%^&*()", "-_=+[]{};:", "'\"<>/?\\|~`", ".,;:()-_@#")
+
     def __init__(self, target: QLineEdit, parent: QWidget) -> None:
         super().__init__(parent)
         self.target = target
-        self.setWindowTitle("Controller keyboard")
-        self.resize(780, 440)
+        self.setWindowTitle("Keyboard")
+        self.resize(820, 480)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 20, 20, 20)
         layout.setSpacing(12)
-        self.preview = QLineEdit(target.text())
+        self._hidden = target.echoMode() != QLineEdit.EchoMode.Normal
+        self._real = target.text()
+        self.preview = QLineEdit()
         self.preview.setReadOnly(True)
+        if target.placeholderText():
+            self.preview.setPlaceholderText(target.placeholderText())
         layout.addWidget(self.preview)
-        key_grid = QGridLayout()
-        key_grid.setSpacing(8)
-        rows = ("1234567890", "qwertyuiop", "asdfghjkl.", "zxcvbnm,_-")
+        show_row = QHBoxLayout()
+        self.reveal = QPushButton("Show text")
+        self.reveal.setCheckable(True)
+        self.reveal.clicked.connect(self._refresh)
+        if self._hidden:
+            show_row.addWidget(self.reveal)
+        show_row.addStretch(1)
+        layout.addLayout(show_row)
+        self.key_grid = QGridLayout()
+        self.key_grid.setSpacing(8)
+        layout.addLayout(self.key_grid)
+        self._cursor = len(self._real)
+        self._symbols = False
+        self._shift = not self._real
         self.first_key_button: QPushButton | None = None
         self._letter_buttons: list[tuple[QPushButton, str]] = []
-        self._shift = not target.text()  # start a new entry with a capital
-        for row_index, keys in enumerate(rows):
-            for column, key in enumerate(keys):
-                button = QPushButton(key)
-                button.setMinimumSize(52, 46)
-                button.clicked.connect(lambda checked=False, text=key: self._press(text))
-                key_grid.addWidget(button, row_index, column)
-                if key.isalpha():
-                    self._letter_buttons.append((button, key))
-                if self.first_key_button is None:
-                    self.first_key_button = button
-        layout.addLayout(key_grid)
+        self._build_keys()
         actions = QHBoxLayout()
-        self.shift_button = QPushButton("⇧ Shift")
+        self.shift_button = QPushButton("Shift")
         self.shift_button.setCheckable(True)
         self.shift_button.clicked.connect(lambda: self._set_shift(not self._shift))
         actions.addWidget(self.shift_button)
+        self.mode_button = QPushButton("123 / #+=")
+        self.mode_button.clicked.connect(self._toggle_symbols)
+        actions.addWidget(self.mode_button)
         for label, callback in (
+            ("<", lambda: self._move(-1)),
+            (">", lambda: self._move(1)),
             ("Space", lambda: self._type(" ")),
-            ("\\", lambda: self._type("\\")),
-            (":", lambda: self._type(":")),
             ("Backspace", self._backspace),
-            ("Clear", self.preview.clear),
+            ("Clear", self._clear),
             ("Cancel", self.reject),
             ("Done", self._finish),
         ):
             button = QPushButton(label)
+            if label in ("<", ">"):
+                button.setMaximumWidth(56)
             if label == "Done":
                 button.setProperty("primary", True)
             button.clicked.connect(callback)
             actions.addWidget(button)
         layout.addLayout(actions)
         self._set_shift(self._shift)
+        self._refresh()
         if self.first_key_button is not None:
             QTimer.singleShot(0, self.first_key_button.setFocus)
+
+    def _build_keys(self) -> None:
+        while self.key_grid.count():
+            item = self.key_grid.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+        self._letter_buttons = []
+        self.first_key_button = None
+        rows = self.SYMBOLS if self._symbols else self.LETTERS
+        for row_index, keys in enumerate(rows):
+            for column, key in enumerate(keys):
+                button = QPushButton(key)
+                button.setMinimumSize(52, 46)
+                button.clicked.connect(lambda checked=False, text=key: self._press(text))
+                self.key_grid.addWidget(button, row_index, column)
+                if key.isalpha():
+                    self._letter_buttons.append((button, key))
+                if self.first_key_button is None:
+                    self.first_key_button = button
+        for button, key in self._letter_buttons:
+            button.setText(key.upper() if self._shift else key)
+
+    def _toggle_symbols(self) -> None:
+        self._symbols = not self._symbols
+        self.mode_button.setText("ABC" if self._symbols else "123 / #+=")
+        self._build_keys()
+        if self.first_key_button is not None:
+            self.first_key_button.setFocus()
+
+    def _refresh(self) -> None:
+        shown = self._real if (not self._hidden or self.reveal.isChecked()) else "\u2022" * len(self._real)
+        self.preview.setText(shown)
+        self.preview.setCursorPosition(self._cursor)
 
     def _set_shift(self, on: bool) -> None:
         self._shift = on
@@ -1209,24 +1464,112 @@ class ControllerKeyboardDialog(QDialog):
             self._type(key)
 
     def _type(self, text: str) -> None:
-        cursor = self.preview.cursorPosition()
-        value = self.preview.text()
-        self.preview.setText(value[:cursor] + text + value[cursor:])
-        self.preview.setCursorPosition(cursor + len(text))
+        self._real = self._real[: self._cursor] + text + self._real[self._cursor :]
+        self._cursor += len(text)
+        self._refresh()
 
     def _backspace(self) -> None:
-        cursor = self.preview.cursorPosition()
-        if cursor:
-            value = self.preview.text()
-            self.preview.setText(value[: cursor - 1] + value[cursor:])
-            self.preview.setCursorPosition(cursor - 1)
+        if self._cursor:
+            self._real = self._real[: self._cursor - 1] + self._real[self._cursor :]
+            self._cursor -= 1
+            self._refresh()
+
+    def _move(self, step: int) -> None:
+        self._cursor = max(0, min(len(self._real), self._cursor + step))
+        self._refresh()
+
+    def _clear(self) -> None:
+        self._real = ""
+        self._cursor = 0
+        self._refresh()
 
     def controller_back(self) -> None:
         self._backspace()
 
     def _finish(self) -> None:
-        self.target.setText(self.preview.text())
+        self.target.setText(self._real)
         self.accept()
+
+
+class DayBars(QWidget):
+    """A small bar chart: one bar per day."""
+
+    def __init__(self, values: list[int], labels: list[str]) -> None:
+        super().__init__()
+        self.values = values
+        self.labels = labels
+        self.setMinimumHeight(150)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        width, height = self.width(), self.height()
+        top = max(self.values) if self.values and max(self.values) else 1
+        slot = width / max(1, len(self.values))
+        bar = max(6.0, slot * 0.58)
+        accent = QColor(map_hex("#52dc3a"))
+        muted = QColor(map_hex("#b7c2d3"))
+        for i, value in enumerate(self.values):
+            x = i * slot + (slot - bar) / 2
+            bar_height = (height - 34) * value / top
+            rect = QRectF(x, height - 22 - bar_height, bar, max(3.0, bar_height))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(accent if value else QColor(muted.red(), muted.green(), muted.blue(), 60))
+            painter.drawRoundedRect(rect, 4, 4)
+            painter.setPen(muted)
+            painter.drawText(QRectF(i * slot, height - 18, slot, 16), Qt.AlignmentFlag.AlignCenter, self.labels[i])
+            if value:
+                minutes = round(value / 60)
+                text = f"{minutes}m" if minutes < 60 else f"{minutes / 60:.1f}h"
+                painter.drawText(QRectF(i * slot - 6, rect.top() - 16, slot + 12, 14), Qt.AlignmentFlag.AlignCenter, text)
+        painter.end()
+
+
+class ScreenshotViewer(QDialog):
+    def __init__(self, images: list, index: int, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.images = images
+        self.index = index
+        self.setWindowTitle("Screenshot")
+        self.resize(1000, 640)
+        layout = QVBoxLayout(self)
+        self.picture = QLabel()
+        self.picture.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.picture.setMinimumSize(400, 300)
+        layout.addWidget(self.picture, 1)
+        self.caption = muted_label("")
+        layout.addWidget(self.caption)
+        row = QHBoxLayout()
+        previous = QPushButton("Previous")
+        previous.clicked.connect(lambda: self._step(-1))
+        following = QPushButton("Next")
+        following.clicked.connect(lambda: self._step(1))
+        close = QPushButton("Close")
+        close.setProperty("primary", True)
+        close.clicked.connect(self.accept)
+        for button in (previous, following, close):
+            row.addWidget(button)
+        layout.addLayout(row)
+        following.setFocus()
+        self._show()
+
+    def _step(self, delta: int) -> None:
+        self.index = (self.index + delta) % len(self.images)
+        self._show()
+
+    def _show(self) -> None:
+        path = self.images[self.index]
+        pixmap = QPixmap(str(path))
+        if not pixmap.isNull():
+            pixmap = pixmap.scaled(
+                self.picture.size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+            )
+        self.picture.setPixmap(pixmap)
+        self.caption.setText(f"{self.index + 1} / {len(self.images)}   {path.name}")
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._show()
 
 
 class GameTile(QPushButton):
@@ -1384,20 +1727,40 @@ class GameTile(QPushButton):
             painter.drawRoundedRect(art_f.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius)
 
 
-class GameEditDialog(QDialog):
+class GameEditDialog(QWidget):
+    """The edit-details form. It is a page inside the main window, not a pop-up."""
+
+    saved = Signal()
+    cancelled = Signal()
+
+    def accept(self) -> None:
+        self.saved.emit()
+
+    def reject(self) -> None:
+        self.cancelled.emit()
+
     def __init__(
         self,
         game: Game,
         profiles: list[EmulatorProfile],
         parent: QWidget | None = None,
         requires_steam: bool = False,
+        options: dict | None = None,
+        pads: list[dict] | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle(f"Edit {game.title}")
-        self.setMinimumWidth(500)
+        options = options or {}
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 22, 24, 22)
+        layout.setContentsMargins(6, 4, 14, 20)
         layout.setSpacing(8)
+        back = QPushButton("\u2190  Back")
+        back.setProperty("pill", True)
+        back.clicked.connect(self.reject)
+        layout.addWidget(back, 0, Qt.AlignmentFlag.AlignLeft)
+        heading = QLabel("Edit details")
+        set_style(heading, "font-size: 24px; font-weight: 800;")
+        layout.addWidget(heading)
+        self.title_edit = QLineEdit(game.title)
         self.description = QLineEdit(game.description)
         self.developer = QLineEdit(game.developer)
         self.publisher = QLineEdit(game.publisher)
@@ -1426,8 +1789,34 @@ class GameEditDialog(QDialog):
             "Needs Steam running (starts Steam hidden in the background when you play)"
         )
         self.requires_steam.setChecked(requires_steam)
+        self.extra_args = QLineEdit(options.get("extra_arguments", ""))
+        self.extra_args.setPlaceholderText("Added to the launch command, e.g. --fullscreen")
+        self.fullscreen = QComboBox()
+        for label, value in (("Follow the global setting", ""), ("Always full screen", "on"), ("Never full screen", "off")):
+            self.fullscreen.addItem(label, value)
+        self.fullscreen.setCurrentIndex(max(0, self.fullscreen.findData(options.get("fullscreen", ""))))
+        self.pad_first = QComboBox()
+        self.pad_first.addItem("Default player order", "")
+        for pad in pads or []:
+            self.pad_first.addItem(f"{pad['name']} (now player {pad['player']})", pad["key"])
+        saved_pad = options.get("pad_first", "")
+        if saved_pad and self.pad_first.findData(saved_pad) < 0:
+            self.pad_first.addItem("Saved controller (not connected)", saved_pad)
+        self.pad_first.setCurrentIndex(max(0, self.pad_first.findData(saved_pad)))
+        self.status = QComboBox()
+        for label, value in (("No status", ""), ("Playing", "playing"), ("Finished", "finished"), ("Dropped", "dropped")):
+            self.status.addItem(label, value)
+        self.status.setCurrentIndex(max(0, self.status.findData(options.get("status", ""))))
+        self.save_path = QLineEdit(options.get("save_path", ""))
+        self.save_path.setPlaceholderText("Folder with this game's saves (backed up before each launch)")
+        self.tags = QLineEdit(options.get("tags", ""))
+        self.tags.setPlaceholderText("Comma separated: co-op, finished, couch")
+        self.notes = QPlainTextEdit(options.get("notes", ""))
+        self.notes.setPlaceholderText("Your own notes: where you stopped, cheats, settings that work")
+        self.notes.setFixedHeight(84)
 
         for label, field in (
+            ("Title", self.title_edit),
             ("Description", self.description),
             ("Developer", self.developer),
             ("Publisher", self.publisher),
@@ -1443,6 +1832,20 @@ class GameEditDialog(QDialog):
         layout.addWidget(self.profile)
         layout.addWidget(self.favorite)
         layout.addWidget(self.requires_steam)
+        layout.addWidget(eyebrow("Extra launch arguments"))
+        layout.addWidget(self.extra_args)
+        layout.addWidget(eyebrow("Full screen"))
+        layout.addWidget(self.fullscreen)
+        layout.addWidget(eyebrow("Progress"))
+        layout.addWidget(self.status)
+        layout.addWidget(eyebrow("Save folder"))
+        layout.addWidget(self.save_path)
+        layout.addWidget(eyebrow("Player 1 controller for this game"))
+        layout.addWidget(self.pad_first)
+        layout.addWidget(eyebrow("Tags"))
+        layout.addWidget(self.tags)
+        layout.addWidget(eyebrow("Notes"))
+        layout.addWidget(self.notes)
 
         actions = QHBoxLayout()
         actions.addStretch(1)
@@ -1784,15 +2187,15 @@ class GameMenuDialog(QDialog):
             self._add("play", play_label)
         if show_details:
             self._add("details", "ⓘ   Open details")
-        self._add("edit", "✎   Edit details")
-        self._add("collection", "＋   Add to collection")
+        self._add("edit", "Edit details")
+        self._add("collection", "Add to collection")
         if is_current:
-            self._add("close", "⏹   Close paused game" if paused else "⏹   Close game")
+            self._add("close", "Close paused game" if paused else "Close game")
         self._add(
             "favorite",
-            "☆   Remove from favorites" if game.favorite else "★   Add to favorites",
+            "Remove from favorites" if game.favorite else "Add to favorites",
         )
-        self.remove_button = self._add("remove-ask", "🗑   Remove from library")
+        self.remove_button = self._add("remove-ask", "Remove from library")
         self._add("cancel", "Back")
         for button in self.buttons:
             layout.addWidget(button)
@@ -1814,7 +2217,7 @@ class GameMenuDialog(QDialog):
         elif action == "remove-ask":
             if not self._confirm_remove:
                 self._confirm_remove = True
-                self.remove_button.setText("⚠   Press again to remove")
+                self.remove_button.setText("Press again to confirm")
                 set_style(self.remove_button, 
                     "QPushButton { background: rgba(255, 90, 90, 0.20);"
                     " border: 2px solid #ff5a5a; border-radius: 14px; padding: 13px 16px;"
@@ -1847,6 +2250,196 @@ class GameMenuDialog(QDialog):
         self.reject()
 
 
+ASSET_DIR = Path(__file__).resolve().parent
+
+
+class _Assets:
+    """Finds bundled pictures both when run from source and inside a PyInstaller build."""
+
+    @staticmethod
+    def folders() -> list[Path]:
+        found = [ASSET_DIR]
+        bundle = getattr(sys, "_MEIPASS", None)
+        if bundle:
+            root = Path(bundle)
+            found += [root, root / ASSET_DIR.name, root / "assets"]
+        exe = Path(sys.argv[0]).resolve().parent if sys.argv and sys.argv[0] else None
+        if exe is not None:
+            found.append(exe)
+        return found
+
+    def __truediv__(self, name: str) -> Path:
+        for folder in self.folders():
+            candidate = folder / name
+            if candidate.is_file():
+                return candidate
+        return ASSET_DIR / name
+
+
+ASSETS = _Assets()
+
+
+class StartupScreen(QWidget):
+    """The very first thing on screen. It appears before anything else is built and shows
+    the looping loading animation; when the launcher is ready it can play the opening
+    animation once and wait for a click (or any key / controller button), like a console's
+    start screen, then fades away."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            None,
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.Tool,
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
+        self.setCursor(Qt.CursorShape.ArrowCursor)
+        self.waiting = False
+        self._stage = "loading"
+        self._frame = QPixmap()
+        self._movie: QMovie | None = None
+        self._text_alpha_clock = time.monotonic()
+        self._closing = False
+        self._fade: QPropertyAnimation | None = None
+        screen = QApplication.primaryScreen()
+        if screen is not None:
+            self.setGeometry(screen.geometry())
+        self._play("ultima_loading.gif")
+        self._clock = QTimer(self)
+        self._clock.timeout.connect(self.update)
+        self._clock.start(40)
+        self.show()
+        self.raise_()
+        QApplication.processEvents()
+
+    def _play(self, name: str, on_finished=None) -> None:
+        if self._movie is not None:
+            self._movie.stop()
+            self._movie.deleteLater()
+            self._movie = None
+        path = ASSETS / name
+        if not path.is_file():
+            self._frame = QPixmap()
+            if on_finished is not None:
+                QTimer.singleShot(0, on_finished)
+            return
+        movie = QMovie(str(path))
+        movie.setCacheMode(QMovie.CacheMode.CacheAll)
+        movie.frameChanged.connect(lambda _n: self._grab_frame())
+        if on_finished is not None:
+            movie.finished.connect(on_finished)
+        self._movie = movie
+        movie.start()
+        self._grab_frame()
+
+    def _grab_frame(self) -> None:
+        if self._movie is not None:
+            self._frame = self._movie.currentPixmap()
+            self.update()
+
+    def ready(self, show_opening: bool) -> None:
+        """The launcher is built. Play the opening animation, or go straight in."""
+        if not show_opening:
+            self.finish()
+            return
+        self._stage = "opening"
+        self._play("ultima_open.gif", on_finished=self._opening_done)
+        QTimer.singleShot(2500, self._opening_done)  # in case the animation file is missing
+
+    def _opening_done(self) -> None:
+        if self._stage != "opening" or self._closing:
+            return
+        self._stage = "waiting"
+        self.waiting = True
+        self._text_alpha_clock = time.monotonic()
+        QApplication.instance().installEventFilter(self)
+        self.raise_()
+
+    def activate(self) -> None:
+        """A click, key or controller button: leave the start screen."""
+        if self.waiting:
+            self.finish()
+
+    def eventFilter(self, obj, event) -> bool:
+        if self.waiting and event.type() in (
+            QEvent.Type.KeyPress,
+            QEvent.Type.MouseButtonPress,
+        ):
+            self.activate()
+            return True
+        return False
+
+    def mousePressEvent(self, event) -> None:
+        del event
+        self.activate()
+
+    def keyPressEvent(self, event) -> None:
+        del event
+        self.activate()
+
+    def finish(self) -> None:
+        if self._closing:
+            return
+        self._closing = True
+        self.waiting = False
+        try:
+            QApplication.instance().removeEventFilter(self)
+        except RuntimeError:
+            pass
+        self._fade = QPropertyAnimation(self, b"windowOpacity", self)
+        self._fade.setDuration(320)
+        self._fade.setStartValue(1.0)
+        self._fade.setEndValue(0.0)
+        self._fade.finished.connect(self._close_now)
+        self._fade.start()
+
+    def _close_now(self) -> None:
+        self._clock.stop()
+        if self._movie is not None:
+            self._movie.stop()
+        self.hide()
+        self.deleteLater()
+
+    def paintEvent(self, event) -> None:
+        del event
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        width, height = self.width(), self.height()
+        backdrop = QLinearGradient(0, 0, 0, height)
+        backdrop.setColorAt(0.0, QColor("#0b0f16"))
+        backdrop.setColorAt(1.0, QColor("#171c29"))
+        painter.fillRect(self.rect(), backdrop)
+        glow = QRadialGradient(width / 2, height * 0.45, min(width, height) * 0.5)
+        glow.setColorAt(0.0, QColor(150, 130, 255, 38))
+        glow.setColorAt(1.0, QColor(150, 130, 255, 0))
+        painter.fillRect(self.rect(), glow)
+        if not self._frame.isNull():
+            size = int(min(width, height) * 0.36)
+            scaled = self._frame.scaled(
+                size, size, Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            painter.drawPixmap(
+                int((width - scaled.width()) / 2),
+                int(height * 0.44 - scaled.height() / 2),
+                scaled,
+            )
+        font = QFont(self.font())
+        font.setPixelSize(max(14, height // 42))
+        font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 1.5)
+        painter.setFont(font)
+        box = QRect(0, int(height * 0.68), width, max(30, height // 14))
+        if self._stage == "waiting":
+            pulse = 0.55 + 0.45 * math.sin((time.monotonic() - self._text_alpha_clock) * 3.2)
+            painter.setPen(QColor(255, 255, 255, int(120 + 135 * pulse)))
+            painter.drawText(box, Qt.AlignmentFlag.AlignCenter, "Click or press any button to start")
+        elif self._stage == "loading":
+            dots = "." * (int(time.monotonic() * 2.5) % 4)
+            painter.setPen(QColor(255, 255, 255, 150))
+            painter.drawText(box, Qt.AlignmentFlag.AlignCenter, "Loading" + dots)
+
+
 class MainWindow(QMainWindow):
     def __init__(
         self,
@@ -1855,6 +2448,8 @@ class MainWindow(QMainWindow):
         launch_manager: LaunchManager,
     ) -> None:
         super().__init__()
+        # Show the loading screen before anything else gets built.
+        self._splash: StartupScreen | None = StartupScreen()
         self.database = database
         self.library = library
         self.launch_manager = launch_manager
@@ -1893,7 +2488,8 @@ class MainWindow(QMainWindow):
         self._animation: QPropertyAnimation | None = None
         self.preferences = QSettings("LNKR", "LNKR OS")
         self._fullscreen_pref = self.preferences.value("general/fullscreen", True, type=bool)
-        themes.set_current(str(self.preferences.value("general/theme", "Emerald")))
+        self._load_custom_theme()
+        themes.set_current(str(self.preferences.value("general/theme", themes.DEFAULT_THEME)))
         self._theme_buttons: dict[str, QPushButton] = {}
         self._fit: dict | None = None
         self._controller_bindings = {
@@ -1935,6 +2531,7 @@ class MainWindow(QMainWindow):
         root_layout.setSpacing(18)
         self._bar = self._build_top_bar()
         root_layout.addWidget(self._bar)
+        QApplication.processEvents()  # keep the loading animation moving
         self.stack = QStackedWidget()
         self.content_row = QHBoxLayout()
         self.content_row.setSpacing(20)
@@ -1963,6 +2560,7 @@ class MainWindow(QMainWindow):
         QApplication.instance().installEventFilter(self)
         start = str(self.preferences.value("general/start_section", "Home"))
         self.show_section("Library" if start in ("Games", "Apps", "Library") else "Home")
+        QApplication.processEvents()
 
         self.controller = ControllerInput(
             self._queue_controller_action,
@@ -1977,6 +2575,7 @@ class MainWindow(QMainWindow):
             "controller/auto_players", True, type=bool
         )
         self.launch_manager.pad_indices = self.controller.player_indices
+        self.launch_manager.pad_indices_first = self.controller.player_indices_first
         self.controller_timer = QTimer(self)
         self.controller_timer.timeout.connect(self.controller.poll)
         self.controller_timer.start(35)
@@ -2001,6 +2600,17 @@ class MainWindow(QMainWindow):
         self.launch_timer.start(1000)
         self._refresh_account_badge()
         QTimer.singleShot(2000, self._refresh_accounts)
+        QTimer.singleShot(0, self._startup_done)
+
+    def _startup_done(self) -> None:
+        splash = self._splash
+        if splash is None:
+            return
+        splash.ready(self.preferences.value("general/show_opening", True, type=bool))
+        QTimer.singleShot(5000, self._check_achievements)
+        if self.preferences.value("scan/on_start", True, type=bool) and self._watched_folders():
+            QTimer.singleShot(3500, lambda: self._scan_watched_folders(quiet=True))
+        splash.destroyed.connect(lambda *_: setattr(self, "_splash", None))
 
     LOGO_STYLE = f"font-size: 24px; font-weight: 900; color: {ACCENT_HEX};"
     RESUME_STYLE = (
@@ -2015,12 +2625,22 @@ class MainWindow(QMainWindow):
         layout = QHBoxLayout(bar)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
-        logo = QLabel("ULTIMA")
+        logo = QLabel()
         self.logo_label = logo
-        set_style(logo, self.LOGO_STYLE)
-        logo_font = logo.font()
-        logo_font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 3)
-        logo.setFont(logo_font)
+        logo_file = ASSETS / "ultima_logo.png"
+        logo_pixmap = QPixmap(str(logo_file)) if logo_file.is_file() else QPixmap()
+        if not logo_pixmap.isNull():
+            logo.setPixmap(
+                logo_pixmap.scaledToHeight(40, Qt.TransformationMode.SmoothTransformation)
+            )
+            logo.setToolTip("LNKR-SHOCK ULTIMA")
+            self.setWindowIcon(QIcon(logo_pixmap))
+        else:  # no picture next to the program: fall back to the word
+            logo.setText("ULTIMA")
+            set_style(logo, self.LOGO_STYLE)
+            logo_font = logo.font()
+            logo_font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 3)
+            logo.setFont(logo_font)
         layout.addWidget(logo)
         layout.addSpacing(26)
         self._bar_layout = layout
@@ -2035,7 +2655,7 @@ class MainWindow(QMainWindow):
             self.nav_buttons[section] = button
             layout.addWidget(button)
         layout.addStretch(1)
-        self.resume_button = QPushButton("⏵  Resume")
+        self.resume_button = QPushButton("Resume")
         self.resume_button.setCursor(Qt.CursorShape.PointingHandCursor)
         set_style(self.resume_button, self.RESUME_STYLE)
         self.resume_button.clicked.connect(self._resume_game)
@@ -2048,7 +2668,7 @@ class MainWindow(QMainWindow):
         self.now_playing_button.clicked.connect(self.open_placeify)
         self.now_playing_button.hide()
         layout.addWidget(self.now_playing_button)
-        self.search_button = QPushButton("🔍")
+        self.search_button = QPushButton("Search")
         self.search_button.setProperty("pill", True)
         self.search_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.search_button.setToolTip("Search everything (Ctrl+K)")
@@ -2110,6 +2730,7 @@ class MainWindow(QMainWindow):
         builders = {
             "Home": self._home_page,
             "Library": self._library_page,
+            "Achievements": self._achievements_page,
             "Settings": self._settings_hub_page,
         }
         self._set_page(builders[section]())
@@ -2138,6 +2759,13 @@ class MainWindow(QMainWindow):
             ancestor = ancestor.parentWidget()
 
     def _refresh_controller_status(self) -> None:
+        label = getattr(self, "_home_status", None)
+        if label is not None:
+            try:
+                if self.section == "Home":
+                    label.setText(self._home_status_text())
+            except RuntimeError:
+                self._home_status = None
         if self._pad_rows is not None and self._pad_signature() != self._pad_shown:
             self._rebuild_pad_list()
         label = self.controller_status_label
@@ -2169,93 +2797,142 @@ class MainWindow(QMainWindow):
         return scroll
 
     def _home_page(self) -> QWidget:
+        """Home: a status strip on top, a row of cover tiles, and two wide cards below."""
         content = QWidget()
         layout = QVBoxLayout(content)
         layout.setContentsMargins(2, 4, 2, 10)
-        layout.setSpacing(22)
+        layout.setSpacing(18)
         games = self.database.list_games()
         recent = self.database.list_games(recently_played=True)[:10]
-        favorites = [game for game in games if game.favorite][:10]
+        favorites = [game for game in games if game.favorite][:4]
         featured = recent[0] if recent else None
-
-        hero = GameBackdrop(
-            (featured.background_artwork_path or featured.artwork_path) if featured else None,
-            min_height=250,
-            max_height=300,
+        shown = lambda key, default=True: self.preferences.value(  # noqa: E731
+            f"home/{key}", default, type=bool
         )
-        hero_layout = QHBoxLayout(hero)
-        hero_layout.setContentsMargins(40, 30, 40, 30)
-        welcome = QVBoxLayout()
-        welcome.setSpacing(6)
-        welcome.addStretch(1)
+
+        # -- top strip: continue bar, two quick buttons, status -------------------------
+        top = QHBoxLayout()
+        top.setSpacing(12)
+        bar = panel()
+        bar.setFixedHeight(72)
+        bar_layout = QHBoxLayout(bar)
+        bar_layout.setContentsMargins(22, 8, 14, 8)
+        bar_layout.setSpacing(12)
+        hour = time.localtime().tm_hour
+        greeting = "Good morning" if hour < 12 else "Good afternoon" if hour < 18 else "Good evening"
+        greeting = f"{greeting}  ·  {self._profile_line()}"
+        text_box = QVBoxLayout()
+        text_box.setSpacing(0)
+        text_box.addStretch(1)
         if featured is not None:
-            welcome.addWidget(eyebrow("Continue playing"))
-            title = QLabel(featured.title)
-            title.setWordWrap(True)
-            set_style(title, "font-size: 38px; font-weight: 900;")
-            welcome.addWidget(title)
-            welcome.addWidget(
-                muted_label(
-                    f"{featured.platform or 'Game'}  ·  {play_time(featured.total_play_seconds)} played"
-                )
-            )
+            text_box.addWidget(eyebrow(f"{greeting} · continue playing"))
+            name = QLabel(self._short(featured.title, 38))
+            set_style(name, "font-size: 18px; font-weight: 800;")
+            text_box.addWidget(name)
         else:
-            welcome.addWidget(eyebrow("Your game space"))
-            title = QLabel("Pick up where you left off.")
-            set_style(title, "font-size: 38px; font-weight: 900;")
-            welcome.addWidget(title)
-            welcome.addWidget(muted_label(f"{len(games)} items in your library"))
-        welcome.addSpacing(10)
-        buttons = QHBoxLayout()
-        buttons.setSpacing(12)
+            text_box.addWidget(eyebrow(greeting))
+            name = QLabel("Your game space")
+            set_style(name, "font-size: 18px; font-weight: 800;")
+            text_box.addWidget(name)
+        text_box.addStretch(1)
+        bar_layout.addLayout(text_box, 1)
         if featured is not None:
             play = QPushButton(self._play_label(featured))
             play.setProperty("primary", True)
-            play.setMinimumWidth(150)
-            play.clicked.connect(lambda checked=False, game=featured: self._launch_game(game))
-            buttons.addWidget(play)
             play.setProperty("game_id", featured.id)
-            details = QPushButton("Details")
-            details.setProperty("game_id", featured.id)
-            details.clicked.connect(lambda checked=False, game=featured: self.open_game(game.id))
-            buttons.addWidget(details)
-        import_button = QPushButton("＋  Import games")
-        if featured is None:
-            import_button.setProperty("primary", True)
-        import_button.clicked.connect(self._import_files)
-        buttons.addWidget(import_button)
-        buttons.addStretch(1)
-        welcome.addLayout(buttons)
-        welcome.addStretch(1)
-        hero_layout.addLayout(welcome, 1)
-        layout.addWidget(hero)
-        shown = lambda key: self.preferences.value(f"home/{key}", True, type=bool)  # noqa: E731
-        if not games:
-            hint = panel()
-            hint_layout = QVBoxLayout(hint)
-            hint_layout.setContentsMargins(24, 20, 24, 20)
-            hint_layout.addWidget(eyebrow("Getting started"))
-            hint_layout.addWidget(
-                muted_label(
-                    "1. Press “Import games” above and pick your game or ROM files.\n"
-                    "2. Add an emulator under Settings → Emulators if you play ROMs.\n"
-                    "3. Press Ctrl+K any time to search for anything."
-                )
+            play.clicked.connect(lambda checked=False, game=featured: self._launch_game(game))
+            bar_layout.addWidget(play)
+        top.addWidget(bar, 5)
+        for icon, tip, handler in (
+            ("Search", "Search everything (Ctrl+K)", self.open_palette),
+            ("Random", "Open a random game", lambda: self._surprise_me(None)),
+        ):
+            quick = QPushButton(icon)
+            quick.setToolTip(tip)
+            quick.setProperty("chip", True)
+            quick.setFixedSize(104, 72)
+            quick.setCursor(Qt.CursorShape.PointingHandCursor)
+            quick.clicked.connect(lambda checked=False, h=handler: h())
+            top.addWidget(quick)
+        status = panel()
+        status.setFixedHeight(72)
+        status_layout = QHBoxLayout(status)
+        status_layout.setContentsMargins(20, 0, 20, 0)
+        self._home_status = muted_label(self._home_status_text(games))
+        status_layout.addWidget(self._home_status)
+        top.addWidget(status, 3)
+        layout.addLayout(top)
+
+        # -- cover row ------------------------------------------------------------------
+        if shown("show_recent"):
+            layout.addWidget(
+                self._game_row("Pick up where you left off" if recent else "Your games", recent or games[:6], add_tile=True)
             )
+        if shown("show_installed", False) and games:
+            layout.addWidget(self._game_row("Installed games", games[:10]))
+
+        # -- two wide cards -------------------------------------------------------------
+        cards = QHBoxLayout()
+        cards.setSpacing(16)
+        if shown("show_favorites"):
+            fav = panel()
+            fav_layout = QVBoxLayout(fav)
+            fav_layout.setContentsMargins(20, 16, 20, 16)
+            fav_layout.setSpacing(6)
+            fav_layout.addWidget(eyebrow("Favorites"))
+            if favorites:
+                for game in favorites:
+                    fav_layout.addWidget(GameRow(game, self.open_game))
+            else:
+                fav_layout.addWidget(muted_label("Star a game and it shows up here."))
+            fav_layout.addStretch(1)
+            cards.addWidget(fav, 1)
+        side = panel()
+        side_layout = QVBoxLayout(side)
+        side_layout.setContentsMargins(20, 16, 20, 16)
+        side_layout.setSpacing(8)
+        side_layout.addWidget(eyebrow("Music & more"))
+        if placeify_ui is not None:
+            music = QPushButton("Placeify music player")
+            music.setProperty("chip", True)
+            music.clicked.connect(lambda: self.open_placeify())
+            side_layout.addWidget(music)
+        if shown("show_emulators"):
+            for profile in self.database.list_profiles()[:4]:
+                count = len(self.database.list_games(profile_id=profile.id))
+                chip = QPushButton(f"{profile.name}   ·   {count} games")
+                chip.setProperty("chip", True)
+                chip.clicked.connect(
+                    lambda checked=False, profile_id=profile.id: self.show_emulator_games(profile_id)
+                )
+                side_layout.addWidget(chip)
+        pads = QPushButton("Controllers")
+        pads.setProperty("chip", True)
+        pads.clicked.connect(lambda: self.show_settings("Controller"))
+        side_layout.addWidget(pads)
+        side_layout.addStretch(1)
+        cards.addWidget(side, 1)
+        layout.addLayout(cards)
+        if not games:
+            hint = muted_label(
+                "Getting started: press Add files to add games or ROMs, set up an emulator in Settings → Emulators, "
+                "and press Ctrl+K any time to search."
+            )
+            hint.setWordWrap(True)
             layout.addWidget(hint)
-        else:
-            if shown("show_recent") and recent:
-                layout.addWidget(self._game_row("Recently played", recent))
-            if shown("show_installed"):
-                layout.addWidget(self._game_row("Installed games", games[:10]))
-            if shown("show_favorites") and favorites:
-                layout.addWidget(self._game_row("Favorites", favorites))
-        if shown("show_emulators") and self.database.list_profiles():
-            layout.addWidget(self._emulator_summary())
         layout.addStretch(1)
         return self._scroll_area(content)
 
-    def _game_row(self, title: str, games: list[Game]) -> QWidget:
+    def _home_status_text(self, games: list | None = None) -> str:
+        if games is None:
+            games = self.database.list_games()
+        controller = getattr(self, "controller", None)
+        pads = len(controller.pad_info()) if controller is not None else 0
+        seconds = sum(game.total_play_seconds or 0 for game in games)
+        pad_text = f"{pads} controller{'s' if pads != 1 else ''}" if pads else "No controller"
+        return f"{pad_text}    ·    {len(games)} items    ·    {play_time(seconds)} played"
+
+    def _game_row(self, title: str, games: list[Game], add_tile: bool = False) -> QWidget:
         section = QWidget()
         layout = QVBoxLayout(section)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -2267,16 +2944,21 @@ class MainWindow(QMainWindow):
         strip_layout = QHBoxLayout(strip)
         strip_layout.setContentsMargins(0, 0, 0, 0)
         strip_layout.setSpacing(2)
-        if games:
-            for game in games:
-                strip_layout.addWidget(GameTile(game, self.open_game))
-        else:
-            empty = panel()
-            empty_layout = QVBoxLayout(empty)
-            empty_layout.addWidget(muted_label("No games here yet. Import a game to get started."))
-            empty.setMinimumWidth(360)
-            empty.setMinimumHeight(110)
-            strip_layout.addWidget(empty)
+        for game in games:
+            strip_layout.addWidget(GameTile(game, self.open_game))
+        if add_tile or not games:
+            add = QPushButton("+\nAdd a game")
+            add.setFixedSize(round(GameTile.WIDTH * GameTile.SCALE) - 28, round(GameTile.HEIGHT * GameTile.SCALE) - 28)
+            add.setCursor(Qt.CursorShape.PointingHandCursor)
+            set_style(
+                add,
+                "QPushButton { border: 2px dashed rgba(255,255,255,0.18); border-radius: 22px;"
+                " background: rgba(255,255,255,0.03); color: #8f9bb0; font-size: 16px; font-weight: 600; }"
+                "QPushButton:hover { background: rgba(255,255,255,0.08); color: #ffffff; }"
+                "QPushButton:focus { border: 2px solid #5ee23f; color: #ffffff; }",
+            )
+            add.clicked.connect(self._import_files)
+            strip_layout.addWidget(add)
         strip_layout.addStretch(1)
         layout.addWidget(self._scroll_area(strip, horizontal=True))
         return section
@@ -2311,22 +2993,28 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(2, 4, 2, 4)
         layout.setSpacing(14)
         header = QHBoxLayout()
+        heading = QVBoxLayout()
+        heading.setSpacing(0)
         title = QLabel("Library")
-        set_style(title, "font-size: 30px; font-weight: 900;")
-        header.addWidget(title)
+        set_style(title, "font-size: 28px; font-weight: 800;")
+        heading.addWidget(title)
+        count_label = muted_label("")
+        heading.addWidget(count_label)
+        header.addLayout(heading)
         header.addStretch(1)
-        import_button = QPushButton("＋  Import")
-        import_button.clicked.connect(self._import_files)
-        header.addWidget(import_button)
-        folder_button = QPushButton("📁  ROM folder")
+        folder_button = QPushButton("Add ROM folder")
         folder_button.clicked.connect(self._import_folder)
         header.addWidget(folder_button)
+        import_button = QPushButton("Add files")
+        import_button.setProperty("primary", True)
+        import_button.clicked.connect(self._import_files)
+        header.addWidget(import_button)
         layout.addLayout(header)
 
         controls = QHBoxLayout()
         controls.setSpacing(12)
         search = QLineEdit()
-        search.setPlaceholderText("🔍  Search games and apps")
+        search.setPlaceholderText("Search your library")
         controls.addWidget(search, 1)
         self._search_box = search
         filters = QComboBox()
@@ -2334,6 +3022,10 @@ class MainWindow(QMainWindow):
         filters.addItem("All items", ("all", None))
         filters.addItem("Recently played", ("recent", None))
         filters.addItem("Favorites", ("favorites", None))
+        for tag in sorted({t for tags in self.database.all_game_tags().values() for t in tags}, key=str.lower):
+            filters.addItem(f"#{tag}", ("tag", tag))
+        for label, value in (("Playing", "playing"), ("Finished", "finished"), ("Dropped", "dropped")):
+            filters.addItem(f"Status: {label}", ("status", value))
         for profile in self.database.list_profiles():
             filters.addItem(profile.name, ("profile", profile.id))
         collections = self.database.list_collections()
@@ -2360,21 +3052,18 @@ class MainWindow(QMainWindow):
             max(0, sorter.findData(str(self.preferences.value("library/sort", "default"))))
         )
         controls.addWidget(sorter)
-        view_button = QPushButton()
-        view_button.setToolTip("Switch between covers and a list")
-        controls.addWidget(view_button)
-        surprise = QPushButton("🎲")
-        surprise.setToolTip("Open a random item from this list")
-        controls.addWidget(surprise)
+        view_box = QComboBox()
+        view_box.setMinimumWidth(150)
+        view_box.setToolTip("How the library is shown")
+        for label, value in self.VIEW_MODES:
+            view_box.addItem(label, value)
+        view_box.setCurrentIndex(
+            max(0, view_box.findData(str(self.preferences.value("library/view", "grid"))))
+        )
+        controls.addWidget(view_box)
         layout.addLayout(controls)
 
-        def update_view_button() -> None:
-            as_list = str(self.preferences.value("library/view", "grid")) == "list"
-            view_button.setText("▦" if as_list else "☰")
-
-        update_view_button()
-        columns = self._grid_columns()
-        self._built_columns = columns
+        self._built_columns = self._grid_columns()
         grid_host = QWidget()
         grid = QGridLayout(grid_host)
         grid.setContentsMargins(0, 8, 0, 8)
@@ -2395,6 +3084,12 @@ class MainWindow(QMainWindow):
                 collection_id=value if mode == "collection" else None,
                 item_kind=item_kind,
             )
+            if mode == "status":
+                marked = self.database.all_game_status()
+                games = [g for g in games if marked.get(g.id) == value]
+            if mode == "tag":
+                tagged = self.database.all_game_tags()
+                games = [g for g in games if value in tagged.get(g.id, [])]
             query = search.text().strip().lower()
             builtin = (
                 placeify_ui is not None
@@ -2403,17 +3098,61 @@ class MainWindow(QMainWindow):
             )
             games = self._sort_games(list(games), str(sorter.currentData()))
             tiles = ([self._placeify_game()] if builtin else []) + games
-            as_list = str(self.preferences.value("library/view", "grid")) == "list"
+            view = str(self.preferences.value("library/view", "grid"))
+            if view not in CARD_VIEWS:
+                view = "grid"
+            columns = self._grid_columns()
+            self._built_columns = columns
             self._library_games = [game for game in games]
-            if tiles and as_list:
+            count_label.setText(f"{len(games)} item{'s' if len(games) != 1 else ''}")
+            if tiles and view == "list":
                 for index, game in enumerate(tiles):
                     grid.addWidget(GameRow(game, self._open_tile), index, 0)
                 grid.setColumnStretch(0, 1)
+            elif tiles and view == "hub":
+                strip = QWidget()
+                strip_layout = QHBoxLayout(strip)
+                strip_layout.setContentsMargins(4, 0, 4, 0)
+                strip_layout.setSpacing(0)
+                hub_cards = [GameCard(game, self._open_tile, "hub") for game in tiles]
+                for card in hub_cards:
+                    strip_layout.addWidget(card)
+                strip_layout.addStretch(1)
+                caption = QWidget()
+                caption_layout = QVBoxLayout(caption)
+                caption_layout.setContentsMargins(14, 0, 0, 0)
+                caption_layout.setSpacing(2)
+                caption_title = QLabel("")
+                set_style(caption_title, "font-size: 26px; font-weight: 800;")
+                caption_note = muted_label("")
+                caption_layout.addWidget(caption_title)
+                caption_layout.addWidget(caption_note)
+
+                def show_caption(game) -> None:
+                    try:
+                        caption_title.setText(game.title)
+                        platform = game.platform or ("App" if game.kind == "executable" else "Game")
+                        seconds = game.total_play_seconds or 0
+                        caption_note.setText(
+                            f"{platform}  ·  {play_time(seconds)} played" if seconds else f"{platform}  ·  not played yet"
+                        )
+                    except RuntimeError:
+                        pass
+
+                for card in hub_cards:
+                    card.focused.connect(show_caption)
+                show_caption(tiles[0])
+                grid.setRowStretch(0, 1)
+                grid.addWidget(self._scroll_area(strip, horizontal=True), 1, 0)
+                grid.addWidget(caption, 2, 0)
+                grid.setRowStretch(3, 2)
             elif tiles:
                 for index, game in enumerate(tiles):
-                    grid.addWidget(
-                        GameTile(game, self._open_tile), index // columns, index % columns
-                    )
+                    if view == "grid":
+                        widget = GameTile(game, self._open_tile)
+                    else:
+                        widget = GameCard(game, self._open_tile, view)
+                    grid.addWidget(widget, index // columns, index % columns)
                 grid.setColumnStretch(columns, 1)
             else:
                 message = muted_label("Nothing found. Import a game or change the search.")
@@ -2423,20 +3162,13 @@ class MainWindow(QMainWindow):
             self.preferences.setValue("library/sort", sorter.currentData())
             refresh_grid()
 
-        def toggle_view() -> None:
-            as_list = str(self.preferences.value("library/view", "grid")) == "list"
-            self.preferences.setValue("library/view", "grid" if as_list else "list")
-            update_view_button()
+        def change_view() -> None:
+            self.preferences.setValue("library/view", view_box.currentData())
             refresh_grid()
-            QTimer.singleShot(0, lambda: self._focus_widget(view_button))
-
-        def pick_random() -> None:
-            self._surprise_me(getattr(self, "_library_games", None))
 
         self._grid_refresh = refresh_grid
         sorter.currentIndexChanged.connect(change_sort)
-        view_button.clicked.connect(toggle_view)
-        surprise.clicked.connect(pick_random)
+        view_box.currentIndexChanged.connect(change_view)
         filters.currentIndexChanged.connect(refresh_grid)
         typing = QTimer(page)
         typing.setSingleShot(True)
@@ -2445,6 +3177,14 @@ class MainWindow(QMainWindow):
         search.textChanged.connect(lambda _text: typing.start())
         refresh_grid()
         return page
+
+    VIEW_MODES = (
+        ("Covers", "grid"),
+        ("Wide cards", "wide"),
+        ("Square icons", "square"),
+        ("Hub row", "hub"),
+        ("List", "list"),
+    )
 
     SORT_MODES = (
         ("Default (A–Z)", "default"),
@@ -2486,7 +3226,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Nothing in the library to pick from yet.", 3000)
             return
         game = random.choice(pool)
-        self.statusBar().showMessage(f"🎲  How about {game.title}?", 4000)
+        self.statusBar().showMessage(f"How about {game.title}?", 4000)
         self.open_game(game.id)
 
     def _rebuild_view(self) -> None:
@@ -2514,6 +3254,15 @@ class MainWindow(QMainWindow):
         entries.append(("Keyboard shortcuts", "help", self._show_shortcuts))
         entries.append(("Reset layout and look", "action", self._reset_look))
         entries.append(("Find duplicate games", "library tool", self._find_duplicates))
+        entries.append(("Play history", "page", self.show_history))
+        entries.append(("Up next", "page", self.show_up_next))
+        entries.append(("Goals and achievements", "page", self.show_goals))
+        entries.append(("Export library to CSV", "library tool", self._export_csv))
+        entries.append(("Daily play limit", "action", self._pick_daily_limit))
+        entries.append(("Sleep timer", "action", self._pick_sleep_timer))
+        entries.append(("Scan watched folders now", "library tool", self._scan_watched_folders))
+        entries.append(("Screenshot gallery", "page", self.show_gallery))
+        entries.append(("Find missing cover art", "library tool", self._find_missing_covers))
         entries.append(("Toggle Big Picture", "action", self.toggle_big_picture))
         entries.append(("Check for missing files", "library tool", self._check_missing_files))
         entries.append(("Back up my data", "library tool", self._backup_data))
@@ -2676,7 +3425,7 @@ class MainWindow(QMainWindow):
         avatar = QLabel(name[:1].upper())
         avatar.setFixedSize(48, 48)
         avatar.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        background = "#5ee23f" if active else "rgba(255, 255, 255, 0.12)"
+        background = "#5ee23f" if active else "rgba(255, 255, 255, 0.10)"
         color = "#04130a" if active else "#ffffff"
         set_style(avatar, 
             f"background: {background}; color: {color}; border-radius: 24px;"
@@ -2697,7 +3446,7 @@ class MainWindow(QMainWindow):
         text.addWidget(muted_label(detail))
         layout.addLayout(text, 1)
         if active:
-            badge = QLabel("●  ACTIVE")
+            badge = QLabel("ACTIVE")
             set_style(badge, "color: #5ee23f; font-weight: 800; letter-spacing: 1px;")
             layout.addWidget(badge)
         elif account is not None and account.needs_signin:
@@ -2723,40 +3472,26 @@ class MainWindow(QMainWindow):
         return row
 
     def _accounts_page(self, embedded: bool = False) -> QWidget:
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(2, 4, 2, 4)
-        layout.setSpacing(12)
-        title = QLabel("Accounts")
-        set_style(title, "font-size: 22px; font-weight: 800;")
-        layout.addWidget(title)
-        layout.addWidget(
-            muted_label(
-                "Stay signed in to as many accounts as you like, and pick which one you're "
-                "playing as."
-            )
+        page, layout = self._settings_shell(
+            "Accounts", "Stay signed in to as many accounts as you like and pick which one you play as."
         )
         buttons = QHBoxLayout()
-        sign_in = QPushButton("＋  Sign in to an account")
+        buttons.setSpacing(10)
+        sign_in = QPushButton("Sign in")
         sign_in.setProperty("primary", True)
         sign_in.clicked.connect(lambda: self._open_account_form(False))
         buttons.addWidget(sign_in)
-        create = QPushButton("✦  Create new account")
+        create = QPushButton("Create account")
         create.clicked.connect(lambda: self._open_account_form(True))
         buttons.addWidget(create)
         buttons.addStretch(1)
         layout.addLayout(buttons)
         accounts = self.database.list_accounts()
         active = self._active_account()
-        host = QWidget()
-        rows = QVBoxLayout(host)
-        rows.setContentsMargins(0, 0, 0, 0)
-        rows.setSpacing(10)
-        rows.addWidget(self._account_row(None, active is None))
+        layout.addWidget(self._account_row(None, active is None))
         for account in accounts:
-            rows.addWidget(self._account_row(account, active is not None and account.user_id == active.user_id))
-        rows.addStretch(1)
-        layout.addWidget(self._scroll_area(host), 1)
+            layout.addWidget(self._account_row(account, active is not None and account.user_id == active.user_id))
+        layout.addStretch(1)
         return page
 
     def _settings_hub_page(self) -> QWidget:
@@ -2766,17 +3501,16 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(2, 4, 2, 4)
         layout.setSpacing(16)
         title = QLabel("Settings")
-        set_style(title, "font-size: 30px; font-weight: 900;")
+        set_style(title, "font-size: 28px; font-weight: 800;")
         layout.addWidget(title)
 
         body = QHBoxLayout()
         body.setSpacing(20)
         sidebar = panel()
-        sidebar.setFixedWidth(240)
+        sidebar.setFixedWidth(230)
         sidebar_layout = QVBoxLayout(sidebar)
         sidebar_layout.setContentsMargins(14, 16, 14, 16)
         sidebar_layout.setSpacing(6)
-        sidebar_layout.addWidget(eyebrow("Categories"))
         self._settings_buttons: dict[str, QPushButton] = {}
         for key, label in SETTINGS_TABS:
             button = QPushButton(label)
@@ -2836,43 +3570,32 @@ class MainWindow(QMainWindow):
         self.show_section("Settings")
 
     def _steam_page(self, embedded: bool = False) -> QWidget:
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(2, 4, 2, 4)
-        layout.setSpacing(12)
-        title = QLabel("Steam")
-        set_style(title, "font-size: 22px; font-weight: 800;")
-        layout.addWidget(title)
-        intro = muted_label(
-            "For games with “Needs Steam running” ticked in Edit details. Steam is started "
-            "hidden in the background when you press Play, and closed again when the game "
-            "ends (only if the launcher was the one that started it)."
+        page, layout = self._settings_shell(
+            "Steam",
+            "For games marked “Needs Steam running”. Steam starts hidden when you press Play "
+            "and closes again afterwards (only if the launcher started it).",
         )
-        intro.setWordWrap(True)
-        layout.addWidget(intro)
-
-        box = panel()
-        box_layout = QVBoxLayout(box)
-        box_layout.setContentsMargins(22, 18, 22, 18)
-        box_layout.setSpacing(8)
-        box_layout.addWidget(eyebrow("Steam location (steam.exe or a shortcut .lnk)"))
+        box, card = settings_card("Steam")
         path = QLineEdit(str(self.preferences.value("steam/path", "") or ""))
-        path.setPlaceholderText("Leave empty to find Steam automatically")
-        row = QHBoxLayout()
-        row.addWidget(path, 1)
+        path.setPlaceholderText("Find it automatically")
+        path.setMinimumWidth(280)
         browse = QPushButton("Browse")
-        row.addWidget(browse)
-        detect = QPushButton("Auto-detect")
-        row.addWidget(detect)
-        box_layout.addLayout(row)
+        detect = QPushButton("Detect")
+        holder = QWidget()
+        holder_layout = QHBoxLayout(holder)
+        holder_layout.setContentsMargins(0, 0, 0, 0)
+        holder_layout.setSpacing(8)
+        holder_layout.addWidget(path, 1)
+        holder_layout.addWidget(browse)
+        holder_layout.addWidget(detect)
         status = muted_label("")
+        setting_row(card, "Location", "steam.exe or a shortcut to it.", holder)
+        card.addWidget(status)
         status.setWordWrap(True)
-        box_layout.addWidget(status)
-        close_when_done = QCheckBox("Close Steam when the game closes")
-        close_when_done.setChecked(
-            self.preferences.value("steam/close_when_done", True, type=bool)
-        )
-        box_layout.addWidget(close_when_done)
+        close_when_done = QCheckBox()
+        close_when_done.setAccessibleName("Close Steam when the game closes")
+        close_when_done.setChecked(self.preferences.value("steam/close_when_done", True, type=bool))
+        setting_row(card, "Close Steam when the game closes", "", close_when_done)
         layout.addWidget(box)
 
         def show_detected() -> None:
@@ -2913,7 +3636,7 @@ class MainWindow(QMainWindow):
 
         browse.clicked.connect(choose)
         detect.clicked.connect(auto)
-        save_button = QPushButton("Save Steam settings")
+        save_button = QPushButton("Save")
         save_button.setProperty("primary", True)
         save_button.clicked.connect(save)
         layout.addWidget(save_button, 0, Qt.AlignmentFlag.AlignLeft)
@@ -2922,16 +3645,10 @@ class MainWindow(QMainWindow):
         return page
 
     def _emulators_page(self, embedded: bool = False) -> QWidget:
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(2, 4, 2, 4)
-        layout.setSpacing(10)
-        title = QLabel("Emulator center")
-        set_style(title, "font-size: 22px; font-weight: 800;")
-        layout.addWidget(title)
-        layout.addWidget(muted_label("Choose a system profile to view its ROM library."))
+        page, layout = self._settings_shell("Emulators", "Pick a system to open its library.")
         grid_host = QWidget()
         grid = QGridLayout(grid_host)
+        grid.setContentsMargins(0, 0, 0, 0)
         grid.setSpacing(16)
         card_columns = 3 if self.width() >= 1500 else 2
         for index, profile in enumerate(self.database.list_profiles()):
@@ -2950,44 +3667,42 @@ class MainWindow(QMainWindow):
                 except OSError:
                     unavailable += 1
             card = panel()
-            card.setMinimumHeight(210)
+            card.setMinimumHeight(170)
             card_layout = QVBoxLayout(card)
-            card_layout.setContentsMargins(22, 20, 22, 20)
-            card_layout.setSpacing(8)
-            card_layout.addWidget(eyebrow(", ".join(profile.platforms) or "No systems assigned"))
+            card_layout.setContentsMargins(24, 20, 24, 20)
+            card_layout.setSpacing(4)
+            card_layout.addWidget(muted_label(", ".join(profile.platforms) or "No systems assigned"))
             name = QLabel(profile.name)
-            set_style(name, "font-size: 24px; font-weight: 800;")
+            set_style(name, "font-size: 20px; font-weight: 700;")
             card_layout.addWidget(name)
             card_layout.addWidget(
                 muted_label(
-                    f"{len(games)} games  ·  {format_bytes(storage_size)} ROM storage"
+                    f"{len(games)} games  ·  {format_bytes(storage_size)}"
                     + (f"  ·  {unavailable} missing" if unavailable else "")
                 )
             )
-            if not profile.save_state_directory:
-                card_layout.addWidget(muted_label("Save states: configure a folder in Settings"))
-            elif not state_directory.is_dir():
-                card_layout.addWidget(muted_label("Save-state folder not found"))
-            else:
-                card_layout.addWidget(muted_label(f"Save states: {len(save_states)}"))
             emulator_status = (
-                Path(profile.executable_path).name
-                if profile.executable_path
-                else "Configure emulator in Settings"
+                Path(profile.executable_path).name if profile.executable_path else "Emulator not set up"
             )
+            if profile.save_state_directory and state_directory.is_dir():
+                emulator_status += f"  ·  {len(save_states)} save states"
             card_layout.addWidget(muted_label(emulator_status))
             card_layout.addStretch(1)
-            open_button = QPushButton("Open system library")
+            buttons = QHBoxLayout()
+            buttons.setSpacing(8)
+            open_button = QPushButton("Open")
             open_button.setProperty("primary", True)
             open_button.clicked.connect(
                 lambda checked=False, profile_id=profile.id: self.show_emulator_games(profile_id)
             )
-            card_layout.addWidget(open_button)
-            save_button = QPushButton("View save states")
+            buttons.addWidget(open_button)
+            save_button = QPushButton("Save states")
             save_button.clicked.connect(
                 lambda checked=False, selected=profile: self._show_save_states(selected)
             )
-            card_layout.addWidget(save_button)
+            buttons.addWidget(save_button)
+            buttons.addStretch(1)
+            card_layout.addLayout(buttons)
             grid.addWidget(card, index // card_columns, index % card_columns)
         grid.addWidget(
             self._new_profile_card(),
@@ -2996,47 +3711,40 @@ class MainWindow(QMainWindow):
         )
         for column in range(card_columns):
             grid.setColumnStretch(column, 1)
-        grid.setRowStretch(grid.rowCount(), 1)
-        layout.addWidget(self._scroll_area(grid_host), 1)
+        layout.addWidget(grid_host)
+        layout.addStretch(1)
         return page
 
     def _new_profile_card(self) -> QWidget:
         card = panel()
-        card.setMinimumHeight(210)
+        card.setMinimumHeight(170)
         layout = QVBoxLayout(card)
-        layout.setContentsMargins(22, 20, 22, 20)
-        layout.setSpacing(8)
-        layout.addWidget(eyebrow("Expand your library"))
+        layout.setContentsMargins(24, 20, 24, 20)
+        layout.setSpacing(4)
+        layout.addWidget(muted_label("New"))
         title = QLabel("Add an emulator")
-        set_style(title, "font-size: 22px; font-weight: 800;")
+        set_style(title, "font-size: 20px; font-weight: 700;")
         layout.addWidget(title)
         layout.addWidget(muted_label("Create a profile for another emulator or system."))
         layout.addStretch(1)
         button = QPushButton("Set up a profile")
+        layout.addWidget(button, 0, Qt.AlignmentFlag.AlignLeft)
         button.clicked.connect(lambda: self._set_settings_tab("Profiles"))
-        layout.addWidget(button)
         return card
 
     def _controller_page(self, embedded: bool = False) -> QWidget:
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(2, 4, 2, 4)
-        layout.setSpacing(12)
-        title = QLabel("Controllers")
-        set_style(title, "font-size: 22px; font-weight: 800;")
-        layout.addWidget(title)
+        page, layout = self._settings_shell("Controllers", "")
         self.controller_status_label = muted_label()
         self._refresh_controller_status()
         layout.addWidget(self.controller_status_label)
 
         players = panel()
         players_layout = QVBoxLayout(players)
-        players_layout.setContentsMargins(24, 18, 24, 18)
+        players_layout.setContentsMargins(26, 20, 26, 14)
         players_layout.setSpacing(10)
-        players_layout.addWidget(eyebrow("Controllers"))
-        players_layout.addWidget(
-            muted_label("Plug in or pair controllers and they show up here by themselves. Press buttons to see them light up. Select a controller to make it vibrate.")
-        )
+        head = QLabel("Players")
+        set_style(head, "font-size: 13px; font-weight: 700; color: #8f9bb0;")
+        players_layout.addWidget(head)
         self._pad_host = QWidget()
         self._pad_rows = QGridLayout(self._pad_host)
         self._pad_rows.setContentsMargins(0, 0, 0, 0)
@@ -3044,11 +3752,11 @@ class MainWindow(QMainWindow):
         players_layout.addWidget(self._pad_host)
         tools = QHBoxLayout()
         tools.setSpacing(10)
-        self._order_button = QPushButton("🔀  Change order")
+        self._order_button = QPushButton("Change order")
         self._order_button.setToolTip("Press a button on each controller in the order you want")
         self._order_button.clicked.connect(self._toggle_pad_order)
         tools.addWidget(self._order_button)
-        rescan = QPushButton("🔄  Search again")
+        rescan = QPushButton("Search again")
         rescan.clicked.connect(self._rescan_pads)
         tools.addWidget(rescan)
         tools.addStretch(1)
@@ -3057,10 +3765,8 @@ class MainWindow(QMainWindow):
         self._order_label.setWordWrap(True)
         self._order_label.hide()
         players_layout.addWidget(self._order_label)
-        menu_row = QHBoxLayout()
-        menu_row.addWidget(QLabel("Controller that moves the menus"), 1)
         menu_combo = QComboBox()
-        menu_combo.setMinimumWidth(200)
+        menu_combo.setMinimumWidth(170)
         menu_combo.addItem("Any controller", 0)
         for number in range(1, 5):
             menu_combo.addItem(f"Player {number} only", number)
@@ -3069,15 +3775,12 @@ class MainWindow(QMainWindow):
         menu_combo.currentIndexChanged.connect(
             lambda _index: self._set_menu_player(menu_combo.currentData())
         )
-        menu_row.addWidget(menu_combo)
-        players_layout.addLayout(menu_row)
-        players_layout.addWidget(muted_label("The Home button pauses your game from any controller."))
-        auto_check = QCheckBox("Set up players automatically when an emulator starts")
-        auto_check.setChecked(self.preferences.value("controller/auto_players", True, type=bool))
-        auto_check.toggled.connect(self._set_auto_players)
-        players_layout.addWidget(auto_check)
-        players_layout.addWidget(
-            muted_label("With two or more controllers, RetroArch is started with your player order. Other emulators find controllers on their own, and the launcher never takes them away.")
+        setting_row(players_layout, "Moves the menus", "Home pauses your game from any controller.", menu_combo)
+        toggle_row(
+            players_layout, "Set up players for emulators",
+            "With two or more controllers, RetroArch starts with your player order.",
+            self.preferences.value("controller/auto_players", True, type=bool),
+            self._set_auto_players,
         )
         layout.addWidget(players)
         self._rebuild_pad_list()
@@ -3086,35 +3789,30 @@ class MainWindow(QMainWindow):
         self._pad_timer.timeout.connect(self._tick_pads)
         self._pad_timer.start()
 
-        card = panel()
-        form = QVBoxLayout(card)
-        form.setContentsMargins(24, 22, 24, 22)
-        form.setSpacing(8)
-        form.addWidget(eyebrow("Navigation"))
+        feel, card = settings_card("Feel")
         deadzone = QDoubleSpinBox()
         deadzone.setRange(0.10, 0.90)
         deadzone.setSingleStep(0.05)
         deadzone.setDecimals(2)
         deadzone.setValue(float(self.preferences.value("controller/deadzone", 0.25)))
-        deadzone.setSuffix(" stick deadzone")
+        setting_row(card, "Stick deadzone", "Higher ignores small stick movements.", deadzone)
         repeat = QSpinBox()
         repeat.setRange(60, 600)
         repeat.setSingleStep(20)
         repeat.setValue(int(self.preferences.value("controller/repeat_interval_ms", 180)))
-        repeat.setSuffix(" ms repeat delay")
-        form.addWidget(eyebrow("Analog stick sensitivity"))
-        form.addWidget(deadzone)
-        form.addWidget(eyebrow("Held direction repeat"))
-        form.addWidget(repeat)
+        repeat.setSuffix(" ms")
+        setting_row(card, "Repeat delay", "How fast a held direction repeats.", repeat)
+        layout.addWidget(feel)
 
+        keys, card = settings_card("Buttons")
         bindings = {
-            "select": "Confirm / Select",
+            "select": "Confirm",
             "back": "Back",
             "previous-page": "Previous section",
             "next-page": "Next section",
             "more": "More info menu",
-            "favorite": "Favorite / unfavorite game",
-            "play": "Play / resume game",
+            "favorite": "Favorite a game",
+            "play": "Play or resume",
         }
         options = [
             ("A / Confirm", "a"),
@@ -3128,13 +3826,11 @@ class MainWindow(QMainWindow):
             ("Left trigger", "lefttrigger"),
             ("Right trigger", "righttrigger"),
         ]
-        options.extend((f"Raw controller button {index}", f"button-{index}") for index in range(16))
+        options.extend((f"Raw button {index}", f"button-{index}") for index in range(16))
         selectors: dict[str, QComboBox] = {}
         for action, label in bindings.items():
-            row = QHBoxLayout()
-            row.addWidget(QLabel(label), 1)
             selector = QComboBox()
-            selector.setMinimumWidth(240)
+            selector.setMinimumWidth(190)
             for option, value in options:
                 selector.addItem(option, value)
             selected = next(
@@ -3146,20 +3842,11 @@ class MainWindow(QMainWindow):
                 -1,
             )
             selector.setCurrentIndex(max(0, selected))
-            row.addWidget(selector)
-            form.addLayout(row)
+            setting_row(card, label, "", selector)
             selectors[action] = selector
-        form.addWidget(
-            muted_label(
-                "D-pad and both analog sticks navigate. Confirm selects, Back returns, "
-                "bumpers or triggers switch sections. With a game selected: X opens the "
-                "full menu, Y favorites it and Start plays or resumes it. "
-                "Home pauses the game you're playing, and resumes it when pressed again."
-            )
-        )
-        save = QPushButton("Save controller settings")
+        save = QPushButton("Save")
         save.setProperty("primary", True)
-        form.addWidget(save)
+        setting_row(card, "Apply button changes", "The Home button is fixed: it pauses and resumes your game.", save)
         save.clicked.connect(
             lambda: self._save_controller_settings(
                 deadzone.value(),
@@ -3167,9 +3854,9 @@ class MainWindow(QMainWindow):
                 {action: selector.currentData() for action, selector in selectors.items()},
             )
         )
-        layout.addWidget(card)
+        layout.addWidget(keys)
         layout.addStretch(1)
-        return self._scroll_area(page)
+        return page
 
     def _save_controller_settings(
         self,
@@ -3196,79 +3883,39 @@ class MainWindow(QMainWindow):
         self.controller_status_label.setText("Controller settings saved.")
 
     def _settings_page(self, embedded: bool = False) -> QWidget:
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(2, 4, 2, 4)
-        layout.setSpacing(12)
-        title = QLabel("Emulator profiles & collections")
-        set_style(title, "font-size: 22px; font-weight: 800;")
-        layout.addWidget(title)
-        description = muted_label(
-            "Configure emulator executables and argument templates. Profiles are local; "
-            "emulators are not bundled."
+        page, layout = self._settings_shell(
+            "Profiles & collections",
+            "Emulator programs and how they start games. Emulators are not bundled.",
         )
-        description.setWordWrap(True)
-        layout.addWidget(description)
-
-        body = QHBoxLayout()
-        body.setSpacing(16)
-        profile_list = QVBoxLayout()
-        profile_list.addWidget(eyebrow("Emulator profiles"))
+        editor, card = settings_card("Emulator profile")
         profile_combo = QComboBox()
+        profile_combo.setMinimumWidth(220)
         for profile in self.database.list_profiles():
             profile_combo.addItem(profile.name, profile.id)
-        profile_list.addWidget(profile_combo)
-        add_profile = QPushButton("＋  New profile")
-        profile_list.addWidget(add_profile)
-        profile_list.addStretch(1)
-        body.addLayout(profile_list, 1)
+        add_profile = QPushButton("New")
+        button_row(card, "Profile", "", profile_combo, add_profile)
 
-        editor = panel()
-        editor_layout = QVBoxLayout(editor)
-        editor_layout.setContentsMargins(24, 22, 24, 22)
-        editor_layout.setSpacing(8)
         name = QLineEdit()
         platforms = QLineEdit()
         executable = QLineEdit()
-        browse = QPushButton("Browse")
-        path_row = QHBoxLayout()
-        path_row.addWidget(executable, 1)
-        path_row.addWidget(browse)
         arguments = QLineEdit()
         core = QLineEdit()
         save_states = QLineEdit()
-        core_row = QHBoxLayout()
-        core_row.addWidget(core, 1)
+        for edit in (name, platforms, executable, arguments, core, save_states):
+            edit.setMinimumWidth(300)
+        browse = QPushButton("Browse")
         core_browse = QPushButton("Browse")
-        core_row.addWidget(core_browse)
-        states_row = QHBoxLayout()
-        states_row.addWidget(save_states, 1)
         states_browse = QPushButton("Browse")
-        states_row.addWidget(states_browse)
-
-        for label, widget in (
-            ("Profile name", name),
-            ("Platforms (comma-separated)", platforms),
-            ("Emulator executable", None),
-            ("Argument template ({game}, optional {core})", arguments),
-            ("RetroArch core path (optional)", None),
-            ("Save-state folder (optional)", None),
-        ):
-            editor_layout.addWidget(eyebrow(label))
-            if widget is not None:
-                editor_layout.addWidget(widget)
-            elif label == "Emulator executable":
-                editor_layout.addLayout(path_row)
-            elif label == "RetroArch core path (optional)":
-                editor_layout.addLayout(core_row)
-            else:
-                editor_layout.addLayout(states_row)
-        editor_layout.addWidget(muted_label("Example template: -L {core} {game}"))
+        setting_row(card, "Name", "", name)
+        setting_row(card, "Systems", "Comma-separated, for example NES, SNES.", platforms)
+        button_row(card, "Emulator", "The program that runs the games.", executable, browse)
+        setting_row(card, "Arguments", "Use {game}, and {core} if needed. Example: -L {core} {game}", arguments)
+        button_row(card, "RetroArch core", "Optional.", core, core_browse)
+        button_row(card, "Save-state folder", "Optional.", save_states, states_browse)
         save_profile = QPushButton("Save profile")
         save_profile.setProperty("primary", True)
-        editor_layout.addWidget(save_profile)
-        body.addWidget(editor, 3)
-        layout.addLayout(body)
+        setting_row(card, "", "", save_profile)
+        layout.addWidget(editor)
 
         def load_profile() -> None:
             profile_id = profile_combo.currentData()
@@ -3343,27 +3990,20 @@ class MainWindow(QMainWindow):
         else:
             add_new_profile()
 
-        collections_panel = panel()
-        collections_layout = QHBoxLayout(collections_panel)
-        collections_layout.setContentsMargins(24, 16, 24, 16)
-        collection_title = QLabel("Collections")
-        set_style(collection_title, "font-weight: 800; font-size: 16px;")
-        collections_layout.addWidget(collection_title)
-        collections_layout.addWidget(
-            muted_label(
-                ", ".join(name for _, name, _ in self.database.list_collections())
-                or "Create collections from game details."
-            ),
-            1,
-        )
-        new_collection = QPushButton("＋  New collection")
+        collections_panel, card = settings_card("Collections")
+        new_collection = QPushButton("New")
         new_collection.clicked.connect(self._create_collection)
-        collections_layout.addWidget(new_collection)
-        remove_collection = QPushButton("🗑  Remove collection")
+        remove_collection = QPushButton("Remove")
         remove_collection.clicked.connect(self._remove_collection)
-        collections_layout.addWidget(remove_collection)
+        button_row(
+            card, "Your collections",
+            ", ".join(name_ for _, name_, _ in self.database.list_collections())
+            or "Create collections from a game's details.",
+            new_collection, remove_collection,
+        )
         layout.addWidget(collections_panel)
-        return self._scroll_area(page)
+        layout.addStretch(1)
+        return page
 
     def _show_save_states(self, profile: EmulatorProfile) -> None:
         if not profile.save_state_directory:
@@ -3498,6 +4138,33 @@ class MainWindow(QMainWindow):
         more.clicked.connect(lambda: self._open_game_menu(game.id))
         actions.addWidget(more)
         details.addLayout(actions)
+        extras = QHBoxLayout()
+        shots = QPushButton("Screenshots")
+        shots.clicked.connect(lambda: self.show_gallery(game.id))
+        extras.addWidget(shots)
+        folder_button = QPushButton("Show in folder")
+        folder_button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(game.path).parent))))
+        extras.addWidget(folder_button)
+        cover = QPushButton("Find cover art")
+        cover.clicked.connect(lambda: self._find_cover_for(game))
+        extras.addWidget(cover)
+        queued = game.id in self.database.queue_ids()
+        queue_button = QPushButton("Remove from Up next" if queued else "Add to Up next")
+        queue_button.clicked.connect(lambda: self._toggle_queue(game.id))
+        extras.addWidget(queue_button)
+        history = QPushButton("Play history")
+        history.clicked.connect(self.show_history)
+        extras.addWidget(history)
+        details.addLayout(extras)
+        if options_for_saves := self.database.get_game_options(game.id).get("save_path"):
+            saves = QHBoxLayout()
+            backup_now = QPushButton("Back up saves now")
+            backup_now.clicked.connect(lambda: self._backup_saves(game, announce=True))
+            restore = QPushButton("Restore saves")
+            restore.clicked.connect(lambda: self._restore_saves(game))
+            saves.addWidget(backup_now)
+            saves.addWidget(restore)
+            details.addLayout(saves)
         metadata = panel()
         metadata_layout = QVBoxLayout(metadata)
         metadata_layout.setContentsMargins(22, 18, 22, 18)
@@ -3510,11 +4177,36 @@ class MainWindow(QMainWindow):
         metadata_layout.addWidget(muted_label(f"Publisher: {game.publisher or '—'}"))
         metadata_layout.addWidget(muted_label(f"Release date: {game.release_date or '—'}"))
         details.addWidget(metadata)
+        options = self.database.get_game_options(game.id)
+        if options["status"]:
+            details.addWidget(muted_label(f"Progress: {options['status'].title()}"))
+        if options["tags"] or options["notes"] or options["extra_arguments"]:
+            notes_panel = panel()
+            notes_layout = QVBoxLayout(notes_panel)
+            notes_layout.setContentsMargins(22, 18, 22, 18)
+            notes_layout.setSpacing(6)
+            if options["tags"]:
+                notes_layout.addWidget(eyebrow("Tags"))
+                notes_layout.addWidget(QLabel("   ".join(f"#{t.strip()}" for t in options["tags"].split(",") if t.strip())))
+            if options["notes"]:
+                notes_layout.addWidget(eyebrow("Notes"))
+                note_label = QLabel(options["notes"])
+                note_label.setWordWrap(True)
+                notes_layout.addWidget(note_label)
+            if options["extra_arguments"]:
+                notes_layout.addWidget(muted_label(f"Launch arguments: {options['extra_arguments']}"))
+            details.addWidget(notes_panel)
         future = panel()
         future_layout = QVBoxLayout(future)
         future_layout.setContentsMargins(22, 18, 22, 18)
         future_layout.addWidget(eyebrow("Activity"))
-        future_layout.addWidget(muted_label("Achievements and screenshots can be added as local integrations grow."))
+        recent_sessions = [r for r in self.database.play_sessions_since(3650) if r["game_id"] == game.id][:5]
+        if recent_sessions:
+            for row in recent_sessions:
+                when = self._local_time(row["started_at"])
+                future_layout.addWidget(muted_label(f"{when:%a %d %b, %H:%M}   ·   {play_time(row['elapsed_seconds'])}"))
+        else:
+            future_layout.addWidget(muted_label("No sessions recorded yet."))
         details.addWidget(future)
         details.addStretch(1)
         body.addLayout(details, 2)
@@ -3639,10 +4331,10 @@ class MainWindow(QMainWindow):
     def _play_label(self, game: Game) -> str:
         current = self.launch_manager.current_launch()
         if current is None:
-            return "▶   Play"
+            return "Play"
         if current.game_id != game.id:
-            return f"✕   Close {self._short(self._game_title(current.game_id))} & Play"
-        return "⏵   Resume" if current.paused else "▶   Running"
+            return f"Close {self._short(self._game_title(current.game_id))} and play"
+        return "Resume" if current.paused else "Running"
 
     def _close_current_game(self, keep_steam: bool = False) -> bool:
         """Close whichever game is open. Returns False if it couldn't be closed."""
@@ -3656,6 +4348,8 @@ class MainWindow(QMainWindow):
 
     def _launch_game(self, game: Game) -> None:
         current = self.launch_manager.current_launch()
+        if current is None and not self._within_daily_limit():
+            return
         if current is not None:
             if current.game_id == game.id:
                 if current.paused:
@@ -3718,6 +4412,7 @@ class MainWindow(QMainWindow):
             if game.profile_id is not None
             else None
         )
+        self._backup_saves(game)
         try:
             launched = self.launch_manager.launch(game, profile, started_steam=started_steam)
         except (FileNotFoundError, OSError, ValueError, sqlite3.Error) as error:
@@ -3731,6 +4426,7 @@ class MainWindow(QMainWindow):
         ):
             self._placeify_engine.pause()  # music stops while a game runs
         self._start_window_fit(launched)
+        self._start_sleep_timer()
         self.open_game(game.id)
 
     def _pause_running_game(self) -> bool:
@@ -3784,7 +4480,7 @@ class MainWindow(QMainWindow):
             self.resume_button.hide()
             return
         self.resume_button.setProperty("game_id", paused.game_id)
-        self.resume_button.setText(f"⏵  Resume · {self._short(self._game_title(paused.game_id), 22)}")
+        self.resume_button.setText(f"Resume · {self._short(self._game_title(paused.game_id), 22)}")
         self.resume_button.show()
 
     def _bring_launcher_to_front(self) -> None:
@@ -3802,6 +4498,7 @@ class MainWindow(QMainWindow):
         self._refresh_resume_button()
         if not finished_games:
             return
+        self._check_achievements()
         if getattr(self, "is_detail_page", False):
             detail_id = getattr(self, "_detail_game_id", None)
             if detail_id is not None and self.database.get_game(detail_id) is not None:
@@ -4004,8 +4701,20 @@ class MainWindow(QMainWindow):
             self.database.list_profiles(),
             self,
             requires_steam=self.database.get_requires_steam(game.id),
+            options=self.database.get_game_options(game.id),
+            pads=self.controller.pad_info(),
         )
-        if dialog.exec() != QDialog.DialogCode.Accepted:
+        self._grid_refresh = None
+        self.is_detail_page = True
+        self.is_placeify_page = False
+        dialog.saved.connect(lambda: self._save_game_edit(game, dialog))
+        dialog.cancelled.connect(lambda: self.open_game(game.id))
+        self._set_page(self._scroll_area(dialog))
+
+    def _save_game_edit(self, game: Game, dialog: "GameEditDialog") -> None:
+        new_title = " ".join(dialog.title_edit.text().split())
+        if not new_title:
+            QMessageBox.warning(self, "Title needed", "The title cannot be empty.")
             return
         artwork = dialog.artwork_path.text().strip() or None
         if artwork and not Path(artwork).is_file():
@@ -4034,6 +4743,8 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(self, "Background artwork not saved", str(error))
                 return
         try:
+            if new_title != game.title:
+                self.database.rename_game(game.id, new_title)
             self.database.update_game_metadata(
                 game.id,
                 description=dialog.description.text(),
@@ -4046,6 +4757,17 @@ class MainWindow(QMainWindow):
                 profile_id=dialog.profile.currentData(),
             )
             self.database.set_requires_steam(game.id, dialog.requires_steam.isChecked())
+            tags = ", ".join(dict.fromkeys(t.strip() for t in dialog.tags.text().split(",") if t.strip()))
+            self.database.set_game_options(
+                game.id,
+                extra_arguments=dialog.extra_args.text(),
+                fullscreen=str(dialog.fullscreen.currentData() or ""),
+                notes=dialog.notes.toPlainText(),
+                tags=tags,
+            )
+            self.database.set_pad_first(game.id, str(dialog.pad_first.currentData() or ""))
+            self.database.set_status(game.id, str(dialog.status.currentData() or ""))
+            self.database.set_save_path(game.id, dialog.save_path.text())
         except (sqlite3.Error, ValueError) as error:
             QMessageBox.warning(self, "Details not saved", str(error))
             return
@@ -4087,7 +4809,7 @@ class MainWindow(QMainWindow):
     # -- Placeify (built in) -------------------------------------------------------------
 
     def _placeify_game(self) -> Game:
-        icon = Path(__file__).with_name("placeify_icon.png")
+        icon = ASSETS / "placeify_icon.png"
         return Game(
             id=PLACEIFY_ID,
             title="Placeify",
@@ -4183,118 +4905,100 @@ class MainWindow(QMainWindow):
 
     # -- General settings: display and Wi-Fi ----------------------------------------------
 
-    def _general_page(self, embedded: bool = False) -> QWidget:
+    def _settings_shell(self, title: str, subtitle: str = ""):
+        """The frame every settings page shares: a title, then a scrolling column of cards."""
         page = QWidget()
         outer = QVBoxLayout(page)
-        outer.setContentsMargins(2, 4, 2, 4)
-        outer.setSpacing(12)
-        title = QLabel("General settings")
-        set_style(title, "font-size: 22px; font-weight: 800;")
-        outer.addWidget(title)
+        outer.setContentsMargins(2, 0, 2, 4)
+        outer.setSpacing(4)
+        head = QLabel(title)
+        set_style(head, "font-size: 20px; font-weight: 700;")
+        outer.addWidget(head)
+        if subtitle:
+            outer.addWidget(muted_label(subtitle))
+        outer.addSpacing(8)
         host = QWidget()
         layout = QVBoxLayout(host)
-        layout.setContentsMargins(0, 0, 8, 0)
-        layout.setSpacing(14)
+        layout.setContentsMargins(0, 0, 10, 8)
+        layout.setSpacing(16)
+        outer.addWidget(self._scroll_area(host), 1)
+        return page, layout
 
-        def note(text: str) -> QLabel:
-            label = muted_label(text)
-            label.setWordWrap(True)
-            return label
+    def _general_page(self, embedded: bool = False) -> QWidget:
+        page, layout = self._settings_shell("General", "Display, start-up and network.")
+        prefs = self.preferences
 
-        display = panel()
-        display_layout = QVBoxLayout(display)
-        display_layout.setContentsMargins(22, 18, 22, 18)
-        display_layout.setSpacing(8)
-        display_layout.addWidget(eyebrow("Display"))
-        fullscreen = QCheckBox("Open full screen")
-        fullscreen.setChecked(self.preferences.value("general/fullscreen", True, type=bool))
-        fullscreen.toggled.connect(self._set_fullscreen_setting)
-        display_layout.addWidget(fullscreen)
-        display_layout.addWidget(
-            note("Turn this off to use the launcher as a normal window you can resize or minimize. F11 switches it for now.")
+        display, card = settings_card("Display")
+        toggle_row(
+            card, "Open full screen",
+            "Turn off to use a normal window. F11 switches it for now.",
+            prefs.value("general/fullscreen", True, type=bool), self._set_fullscreen_setting,
         )
-        games_full = QCheckBox("Make games and apps full screen automatically")
-        games_full.setChecked(
-            self.preferences.value("general/fullscreen_games", True, type=bool)
+        toggle_row(
+            card, "Full screen for games and apps",
+            "Presses F11 for you, or stretches the window if that doesn't work.",
+            prefs.value("general/fullscreen_games", True, type=bool),
+            lambda on: prefs.setValue("general/fullscreen_games", on),
         )
-        games_full.toggled.connect(
-            lambda on: self.preferences.setValue("general/fullscreen_games", on)
+        toggle_row(
+            card, "Big Picture button in the top bar", "",
+            prefs.value("general/show_big_picture_button", False, type=bool),
+            self._set_big_picture_button_setting,
         )
-        display_layout.addWidget(games_full)
-        display_layout.addWidget(
-            note("When a game opens in a window, the launcher presses F11 for you. If that doesn't make it full screen, it stretches the window over the screen instead. Games that already run full screen are left alone.")
-        )
-        show_button = QCheckBox("Show the Big Picture button in the top bar")
-        show_button.setChecked(
-            self.preferences.value("general/show_big_picture_button", False, type=bool)
-        )
-        show_button.toggled.connect(self._set_big_picture_button_setting)
-        display_layout.addWidget(show_button)
         self.bp_toggle = QPushButton()
         self.bp_toggle.clicked.connect(self.toggle_big_picture)
         self._update_big_picture_controls()
-        display_layout.addWidget(self.bp_toggle, 0, Qt.AlignmentFlag.AlignLeft)
-        display_layout.addWidget(
-            note("Big Picture only makes buttons and text larger. It always starts off, and the window can stay windowed or be minimized.")
-        )
-        shortcuts = QPushButton("⌨  Keyboard shortcuts")
+        setting_row(card, "Big Picture", "Larger buttons and text. It always starts off.", self.bp_toggle)
+        shortcuts = QPushButton("View")
         shortcuts.clicked.connect(self._show_shortcuts)
-        display_layout.addWidget(shortcuts, 0, Qt.AlignmentFlag.AlignLeft)
+        setting_row(card, "Keyboard shortcuts", "", shortcuts)
         layout.addWidget(display)
 
-        behavior = panel()
-        behavior_layout = QVBoxLayout(behavior)
-        behavior_layout.setContentsMargins(22, 18, 22, 18)
-        behavior_layout.setSpacing(8)
-        behavior_layout.addWidget(eyebrow("Behavior"))
-        start_row = QHBoxLayout()
-        start_row.addWidget(QLabel("Open the launcher on"), 1)
+        behavior, card = settings_card("Start-up and behavior")
         start_combo = QComboBox()
-        start_combo.setMinimumWidth(180)
+        start_combo.setMinimumWidth(160)
         for name in ("Home", "Library"):
             start_combo.addItem(name)
-        start_combo.setCurrentText("Library" if str(self.preferences.value("general/start_section", "Home")) in ("Games", "Apps", "Library") else "Home")
-        start_combo.currentTextChanged.connect(
-            lambda text: self.preferences.setValue("general/start_section", text)
+        start_combo.setCurrentText(
+            "Library" if str(prefs.value("general/start_section", "Home")) in ("Games", "Apps", "Library") else "Home"
         )
-        start_row.addWidget(start_combo)
-        behavior_layout.addLayout(start_row)
-        clock_check = QCheckBox("Use a 24-hour clock")
-        clock_check.setChecked(self.preferences.value("general/clock_24h", False, type=bool))
-        clock_check.toggled.connect(self._set_clock_24h)
-        behavior_layout.addWidget(clock_check)
-        music_check = QCheckBox("Pause Placeify music when a game starts")
-        music_check.setChecked(self.preferences.value("general/pause_music", True, type=bool))
-        music_check.toggled.connect(lambda on: self.preferences.setValue("general/pause_music", on))
-        behavior_layout.addWidget(music_check)
-        cursor_check = QCheckBox("Hide the mouse pointer when it isn't moving")
-        cursor_check.setChecked(self.preferences.value("general/hide_cursor", True, type=bool))
-        cursor_check.toggled.connect(lambda on: self.preferences.setValue("general/hide_cursor", on))
-        behavior_layout.addWidget(cursor_check)
-        cursor_row = QHBoxLayout()
-        cursor_row.addWidget(QLabel("Hide it after"), 1)
+        start_combo.currentTextChanged.connect(lambda text: prefs.setValue("general/start_section", text))
+        setting_row(card, "Open the launcher on", "", start_combo)
+        toggle_row(
+            card, "Opening screen", "Play the start animation and wait for a click.",
+            prefs.value("general/show_opening", True, type=bool),
+            lambda on: prefs.setValue("general/show_opening", on),
+        )
+        toggle_row(
+            card, "24-hour clock", "",
+            prefs.value("general/clock_24h", False, type=bool), self._set_clock_24h,
+        )
+        toggle_row(
+            card, "Pause music when a game starts", "Placeify resumes when you come back.",
+            prefs.value("general/pause_music", True, type=bool),
+            lambda on: prefs.setValue("general/pause_music", on),
+        )
+        toggle_row(
+            card, "Hide the mouse pointer when idle", "",
+            prefs.value("general/hide_cursor", True, type=bool),
+            lambda on: prefs.setValue("general/hide_cursor", on),
+        )
         cursor_seconds = QDoubleSpinBox()
         cursor_seconds.setRange(0.5, 30.0)
         cursor_seconds.setSingleStep(0.5)
         cursor_seconds.setDecimals(1)
-        cursor_seconds.setSuffix(" seconds")
-        cursor_seconds.setValue(float(self.preferences.value("general/cursor_seconds", 2.5)))
-        cursor_seconds.valueChanged.connect(
-            lambda value: self.preferences.setValue("general/cursor_seconds", value)
-        )
-        cursor_row.addWidget(cursor_seconds)
-        behavior_layout.addLayout(cursor_row)
+        cursor_seconds.setSuffix(" s")
+        cursor_seconds.setValue(float(prefs.value("general/cursor_seconds", 2.5)))
+        cursor_seconds.valueChanged.connect(lambda value: prefs.setValue("general/cursor_seconds", value))
+        setting_row(card, "Hide it after", "", cursor_seconds)
         layout.addWidget(behavior)
 
-
-        box = panel()
-        box_layout = QVBoxLayout(box)
-        box_layout.setContentsMargins(22, 18, 22, 18)
-        box_layout.setSpacing(8)
+        box, box_layout = settings_card("Wi-Fi")
         head = QHBoxLayout()
-        head.addWidget(eyebrow("Wi-Fi"))
-        head.addStretch(1)
-        self._wifi_refresh_button = QPushButton("⟳  Refresh")
+        self._wifi_status = muted_label("Looking for networks…")
+        self._wifi_status.setWordWrap(True)
+        head.addWidget(self._wifi_status, 1)
+        self._wifi_refresh_button = QPushButton("Refresh")
         self._wifi_refresh_button.clicked.connect(lambda: self._wifi_refresh())
         head.addWidget(self._wifi_refresh_button)
         self._wifi_disconnect_button = QPushButton("Disconnect")
@@ -4303,17 +5007,17 @@ class MainWindow(QMainWindow):
             lambda: self._wifi_run("disconnect", wifi.disconnect)
         )
         head.addWidget(self._wifi_disconnect_button)
-        box_layout.addLayout(head)
-        self._wifi_status = note("Looking for networks…")
-        box_layout.addWidget(self._wifi_status)
+        holder = QWidget()
+        holder.setLayout(head)
+        head.setContentsMargins(0, 8, 0, 8)
+        box_layout.addWidget(holder)
         self._wifi_host = QWidget()
         self._wifi_rows = QVBoxLayout(self._wifi_host)
-        self._wifi_rows.setContentsMargins(0, 4, 0, 0)
+        self._wifi_rows.setContentsMargins(0, 4, 0, 6)
         self._wifi_rows.setSpacing(6)
         box_layout.addWidget(self._wifi_host)
         layout.addWidget(box)
         layout.addStretch(1)
-        outer.addWidget(self._scroll_area(host), 1)
         QTimer.singleShot(0, self._wifi_refresh)
         return page
 
@@ -4448,6 +5152,903 @@ class MainWindow(QMainWindow):
         self._apply_all()
         self.statusBar().showMessage(f"Imported {count} settings.", 4000)
 
+
+    # -- watched folders, sleep timer, Up next -------------------------------------------
+
+    def _watched_folders(self) -> list[dict]:
+        try:
+            data = json.loads(str(self.preferences.value("scan/folders", "[]") or "[]"))
+        except ValueError:
+            return []
+        return [e for e in data if isinstance(e, dict) and e.get("path")]
+
+    def _save_watched_folders(self, entries: list[dict]) -> None:
+        self.preferences.setValue("scan/folders", json.dumps(entries))
+
+    def _add_watched_folder(self) -> None:
+        folder = self._browse_directory("Choose a folder to watch")
+        if folder is None:
+            return
+        selected = self._import_profile()
+        if not isinstance(selected, EmulatorProfile):
+            QMessageBox.warning(self, "Emulator required", "Choose the emulator profile these ROMs use.")
+            return
+        platform = self._select_platform(selected)
+        if platform is False:
+            return
+        entries = [e for e in self._watched_folders() if e["path"] != str(folder)]
+        entries.append({"path": str(folder), "profile_id": selected.id, "platform": platform or ""})
+        self._save_watched_folders(entries)
+        self._scan_watched_folders()
+        self.show_settings("Library")
+
+    def _remove_watched_folder(self, entry: dict) -> None:
+        self._save_watched_folders([e for e in self._watched_folders() if e["path"] != entry["path"]])
+        self.show_settings("Library")
+
+    def _scan_watched_folders(self, quiet: bool = False) -> None:
+        entries = self._watched_folders()
+        if not entries:
+            if not quiet:
+                QMessageBox.information(self, "Watched folders", "No folders yet. Add one in Settings > Library.")
+            return
+        before = len(self.database.list_games())
+        problems = []
+        for entry in entries:
+            if not Path(entry["path"]).is_dir():
+                problems.append(f"{entry['path']} was not found")
+                continue
+            try:
+                self.library.import_directory(
+                    Path(entry["path"]), profile_id=entry.get("profile_id"), platform=entry.get("platform", "")
+                )
+            except (OSError, ValueError, sqlite3.Error) as error:
+                problems.append(f"{entry['path']}: {error}")
+        added = len(self.database.list_games()) - before
+        if added > 0 and self.section == "Library" and not getattr(self, "is_detail_page", False):
+            self.show_section("Library")
+        message = f"Watched folders: {added} new item{'s' if added != 1 else ''}"
+        if quiet and not problems:
+            if added:
+                self.statusBar().showMessage(message, 6000)
+            return
+        if problems:
+            message += "\n\n" + "\n".join(problems)
+        QMessageBox.information(self, "Watched folders", message)
+
+    def _pick_sleep_timer(self) -> None:
+        labels = ["Off", "30 minutes", "45 minutes", "1 hour", "90 minutes", "2 hours", "3 hours"]
+        minutes = [0, 30, 45, 60, 90, 120, 180]
+        current = minutes.index(int(self.preferences.value("sleep/minutes", 0))) if int(self.preferences.value("sleep/minutes", 0)) in minutes else 0
+        value, accepted = QInputDialog.getItem(self, "Sleep timer", "Pause the game after", labels, current, False)
+        if accepted:
+            self.preferences.setValue("sleep/minutes", minutes[labels.index(value)])
+            if self.launch_manager.current_launch() is not None:
+                self._start_sleep_timer()
+
+    def _start_sleep_timer(self, minutes: int | None = None) -> None:
+        timer = getattr(self, "_sleep_timer", None)
+        if timer is None:
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.timeout.connect(self._sleep_timer_fired)
+            self._sleep_timer = timer
+        timer.stop()
+        minutes = int(self.preferences.value("sleep/minutes", 0)) if minutes is None else minutes
+        current = self.launch_manager.current_launch()
+        if minutes > 0 and current is not None:
+            self._sleep_game_id = current.game_id
+            timer.start(minutes * 60 * 1000)
+
+    def _sleep_timer_fired(self) -> None:
+        current = self.launch_manager.current_launch()
+        if current is None or current.game_id != getattr(self, "_sleep_game_id", None):
+            return
+        if not current.paused:
+            self._pause_running_game()
+        box = QMessageBox(self)
+        box.setWindowTitle("Sleep timer")
+        box.setText("Time is up. Keep playing for 15 more minutes?")
+        box.setInformativeText("The game is paused. If you don't answer, it will be closed in 90 seconds.")
+        keep = box.addButton("Keep playing 15 min", QMessageBox.ButtonRole.AcceptRole)
+        stop = box.addButton("Close the game", QMessageBox.ButtonRole.DestructiveRole)
+        box.setDefaultButton(keep)
+        auto = QTimer(box)
+        auto.setSingleShot(True)
+        auto.timeout.connect(stop.click)
+        auto.start(90_000)
+        self.showNormal() if not self.isFullScreen() else None
+        self.raise_()
+        self.activateWindow()
+        box.exec()
+        auto.stop()
+        if box.clickedButton() is keep:
+            if self.launch_manager.current_launch() is not None:
+                self._resume_game()
+                self._start_sleep_timer(15)
+        else:
+            self._close_current_game()
+            self.statusBar().showMessage("Sleep timer closed the game.", 6000)
+
+    def _toggle_queue(self, game_id: int) -> None:
+        if game_id in self.database.queue_ids():
+            self.database.queue_remove(game_id)
+        else:
+            self.database.queue_add(game_id)
+            self.database.set_status(game_id, "")
+        if getattr(self, "is_detail_page", False) and getattr(self, "_detail_game_id", None) == game_id:
+            self.open_game(game_id)
+
+    def show_up_next(self) -> None:
+        ids = self.database.queue_ids()
+        games = [g for g in (self.database.get_game(i) for i in ids) if g is not None]
+        page, layout = self._extra_page("Up next", f"{len(games)} game{'s' if len(games) != 1 else ''} lined up")
+        if not games:
+            layout.addWidget(muted_label("Nothing queued. Open a game and press Add to Up next."))
+        for position, game in enumerate(games):
+            card = panel()
+            row = QHBoxLayout(card)
+            row.setContentsMargins(18, 10, 14, 10)
+            row.setSpacing(8)
+            number = QLabel(str(position + 1))
+            set_style(number, "font-size: 20px; font-weight: 800;")
+            number.setMinimumWidth(28)
+            row.addWidget(number)
+            title_box = QVBoxLayout()
+            title_box.setSpacing(0)
+            title_box.addWidget(QLabel(self._short(game.title, 40)))
+            title_box.addWidget(muted_label(game.platform or game.kind.title()))
+            row.addLayout(title_box, 1)
+            for label, callback in (
+                ("Play", lambda checked=False, g=game: self._launch_game(g)),
+                ("Up", lambda checked=False, g=game: (self.database.queue_move(g.id, -1), self.show_up_next())),
+                ("Down", lambda checked=False, g=game: (self.database.queue_move(g.id, 1), self.show_up_next())),
+                ("Finished", lambda checked=False, g=game: (self.database.queue_remove(g.id), self.database.set_status(g.id, "finished"), self.show_up_next())),
+                ("Remove", lambda checked=False, g=game: (self.database.queue_remove(g.id), self.show_up_next())),
+            ):
+                button = QPushButton(label)
+                if label == "Play":
+                    button.setProperty("primary", True)
+                button.clicked.connect(callback)
+                row.addWidget(button)
+            layout.addWidget(card)
+        layout.addStretch(1)
+        self._set_page(self._scroll_area(page))
+
+    # -- goals, achievements, limits, saves, export ------------------------------------------
+
+    def _today_seconds(self) -> int:
+        today = dt.date.today()
+        return sum(
+            int(r["elapsed_seconds"] or 0)
+            for r in self.database.play_sessions_since(2)
+            if self._local_time(r["started_at"]).date() == today
+        )
+
+    def _within_daily_limit(self) -> bool:
+        minutes = int(self.preferences.value("limit/daily_minutes", 0))
+        if minutes <= 0 or self._today_seconds() < minutes * 60:
+            return True
+        answer = QMessageBox.question(
+            self, "Daily limit reached",
+            f"You've played {play_time(self._today_seconds())} today, past your {minutes // 60}h limit. Play anyway?",
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def _pick_daily_limit(self) -> None:
+        labels = ["Off", "1 hour", "2 hours", "3 hours", "4 hours", "6 hours"]
+        minutes = [0, 60, 120, 180, 240, 360]
+        saved = int(self.preferences.value("limit/daily_minutes", 0))
+        value, accepted = QInputDialog.getItem(
+            self, "Daily play limit", "Ask before launching after",
+            labels, minutes.index(saved) if saved in minutes else 0, False,
+        )
+        if accepted:
+            self.preferences.setValue("limit/daily_minutes", minutes[labels.index(value)])
+
+    def _export_csv(self) -> None:
+        target, _ = QFileDialog.getSaveFileName(
+            self, "Export library", str(Path.home() / "library.csv"), "CSV files (*.csv)"
+        )
+        if not target:
+            return
+        tags = self.database.all_game_tags()
+        statuses = self.database.all_game_status()
+        try:
+            with open(target, "w", newline="", encoding="utf-8-sig") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(["Title", "Platform", "Type", "Hours played", "Favorite", "Status", "Tags", "Path"])
+                for game in self.database.list_games():
+                    writer.writerow([
+                        game.title, game.platform or "", game.kind,
+                        round((game.total_play_seconds or 0) / 3600, 2),
+                        "yes" if game.favorite else "", statuses.get(game.id, ""),
+                        ", ".join(tags.get(game.id, [])), game.path,
+                    ])
+        except OSError as error:
+            QMessageBox.warning(self, "Export failed", str(error))
+            return
+        self.statusBar().showMessage(f"Library exported to {target}", 6000)
+
+    # save backups: a zip of the game's save folder before each launch, last five kept
+
+    def _save_backup_dir(self, game: Game) -> Path:
+        return Path(self.database.data_directory) / "save_backups" / str(game.id)
+
+    def _backup_saves(self, game: Game, announce: bool = False) -> None:
+        source = self.database.get_game_options(game.id).get("save_path", "")
+        if not source or not Path(source).is_dir():
+            if announce:
+                QMessageBox.information(self, "Save backup", "Set an existing save folder in Edit details first.")
+            return
+        files = [p for p in Path(source).rglob("*") if p.is_file()]
+        try:
+            size = sum(p.stat().st_size for p in files)
+        except OSError:
+            size = 0
+        if size > 300 * 1024 * 1024:
+            if announce:
+                QMessageBox.information(self, "Save backup", "That save folder is over 300 MB, so it was not backed up.")
+            return
+        folder = self._save_backup_dir(game)
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            target = folder / f"{time.strftime('%Y%m%d-%H%M%S')}.zip"
+            with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
+                for path in files:
+                    archive.write(path, path.relative_to(source))
+            for old in sorted(folder.glob("*.zip"))[:-5]:
+                old.unlink()
+        except OSError as error:
+            if announce:
+                QMessageBox.warning(self, "Save backup failed", str(error))
+            return
+        if announce:
+            self.statusBar().showMessage(f"Saves backed up ({len(files)} files)", 5000)
+
+    def _restore_saves(self, game: Game) -> None:
+        source = self.database.get_game_options(game.id).get("save_path", "")
+        backups = sorted(self._save_backup_dir(game).glob("*.zip"), reverse=True)
+        if not source or not backups:
+            QMessageBox.information(self, "Restore saves", "No backups yet for this game.")
+            return
+        names = [b.stem for b in backups]
+        choice, accepted = QInputDialog.getItem(self, "Restore saves", "Backup to restore", names, 0, False)
+        if not accepted:
+            return
+        if self.launch_manager.current_launch() is not None:
+            QMessageBox.warning(self, "Restore saves", "Close the running game first.")
+            return
+        if QMessageBox.question(
+            self, "Restore saves", "This replaces the current save files with that backup. Continue?"
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        self._backup_saves(game)  # keep what is there now as the newest backup
+        root = Path(source).resolve()
+        try:
+            with zipfile.ZipFile(backups[names.index(choice)]) as archive:
+                for member in archive.namelist():
+                    destination = (root / member).resolve()
+                    if root not in destination.parents and destination != root:
+                        continue  # never write outside the save folder
+                    if member.endswith("/"):
+                        destination.mkdir(parents=True, exist_ok=True)
+                        continue
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    destination.write_bytes(archive.read(member))
+        except (OSError, zipfile.BadZipFile) as error:
+            QMessageBox.warning(self, "Restore failed", str(error))
+            return
+        self.statusBar().showMessage("Saves restored", 5000)
+
+    # Each achievement: (name, how to earn it, test, reward). Rewards unlock themes and features.
+    ACHIEVEMENTS = (
+        ("First session", "Play any game", lambda m: m["sessions"] >= 1, "Profile badge on Home"),
+        ("Regular", "25 play sessions", lambda m: m["sessions"] >= 25, ""),
+        ("Centurion", "100 play sessions", lambda m: m["sessions"] >= 100, ""),
+        ("Getting started", "10 hours played in total", lambda m: m["hours"] >= 10, "Aurora theme"),
+        ("Dedicated", "50 hours played in total", lambda m: m["hours"] >= 50, "Custom colours editor and the Custom theme"),
+        ("Veteran", "100 hours played in total", lambda m: m["hours"] >= 100, "Crimson Night theme"),
+        ("Legend", "500 hours played in total", lambda m: m["hours"] >= 500, "Legend rank title"),
+        ("On a roll", "Play 7 days in a row", lambda m: m["best_streak"] >= 7, "Citrus theme"),
+        ("Unstoppable", "Play 30 days in a row", lambda m: m["best_streak"] >= 30, ""),
+        ("Explorer", "Play 10 different games", lambda m: m["distinct"] >= 10, "Glacier theme"),
+        ("Collector", "Have 25 items in the library", lambda m: m["library"] >= 25, ""),
+        ("Hoarder", "Have 100 items in the library", lambda m: m["library"] >= 100, ""),
+        ("Completionist", "Mark 5 games as finished", lambda m: m["finished"] >= 5, "Gold Rush theme"),
+        ("Night owl", "Start a session between midnight and 4am", lambda m: m["night"], "Moonlight theme and automatic night theme"),
+        ("Early bird", "Start a session between 5am and 8am", lambda m: m["early"], "Daybreak theme"),
+        ("Marathon", "A single session over 3 hours", lambda m: m["longest"] >= 3 * 3600, "Nebula theme"),
+        ("Multi-platform", "Play on 4 different systems", lambda m: m["platforms"] >= 4, ""),
+        ("Goal getter", "Reach your weekly goal", lambda m: m["goal_met"], ""),
+        ("Fan favourite", "Favourite 5 games", lambda m: m["favorites"] >= 5, ""),
+        ("Curator", "Tag 5 games", lambda m: m["tagged"] >= 5, ""),
+        ("Planner", "Have 5 games in Up next", lambda m: m["queued"] >= 5, ""),
+        ("Safe keeper", "Back up a game's saves", lambda m: m["backups"], ""),
+    )
+    RANKS = ((0, "Rookie"), (3, "Regular"), (6, "Enthusiast"), (10, "Veteran"), (15, "Elite"), (21, "Legend"))
+
+    def _achievement_metrics(self) -> dict:
+        sessions = self.database.play_sessions_since(3650)
+        per_day: dict[dt.date, int] = {}
+        for r in sessions:
+            day = self._local_time(r["started_at"]).date()
+            per_day[day] = per_day.get(day, 0) + int(r["elapsed_seconds"] or 0)
+        days = sorted(per_day)
+        best = run = 0
+        previous = None
+        for day in days:
+            run = run + 1 if previous is not None and (day - previous).days == 1 else 1
+            best = max(best, run)
+            previous = day
+        goal = int(self.preferences.value("goals/weekly_hours", 10)) * 3600
+        goal_met = any(
+            sum(per_day.get(day - dt.timedelta(days=k), 0) for k in range(7)) >= goal for day in days
+        )
+        games = self.database.list_games()
+        backups = (Path(self.database.data_directory) / "save_backups")
+        return {
+            "sessions": len(sessions),
+            "hours": sum(g.total_play_seconds or 0 for g in games) / 3600,
+            "best_streak": best,
+            "distinct": len({r["game_id"] for r in sessions}),
+            "library": len(games),
+            "finished": sum(1 for v in self.database.all_game_status().values() if v == "finished"),
+            "night": any(self._local_time(r["started_at"]).hour < 4 for r in sessions),
+            "early": any(5 <= self._local_time(r["started_at"]).hour < 8 for r in sessions),
+            "longest": max([int(r["elapsed_seconds"] or 0) for r in sessions] or [0]),
+            "platforms": len({r.get("platform") for r in sessions if r.get("platform")}),
+            "goal_met": goal_met,
+            "favorites": sum(1 for g in games if g.favorite),
+            "tagged": len(self.database.all_game_tags()),
+            "queued": len(self.database.queue_ids()),
+            "backups": backups.is_dir() and any(backups.glob("*/*.zip")),
+        }
+
+    def _unlocked_achievements(self) -> set[str]:
+        return {n for n in str(self.preferences.value("achievements/unlocked", "") or "").split("|") if n}
+
+    def _check_achievements(self, announce: bool = True) -> None:
+        """Record newly earned achievements and tell the player what they unlocked."""
+        try:
+            metrics = self._achievement_metrics()
+        except (sqlite3.Error, OSError):
+            return
+        known = self._unlocked_achievements()
+        first_run = not self.preferences.contains("achievements/unlocked")
+        fresh = [a for a in self.ACHIEVEMENTS if a[0] not in known and a[2](metrics)]
+        if not fresh and not first_run:
+            return
+        self.preferences.setValue("achievements/unlocked", "|".join(sorted(known | {a[0] for a in fresh})))
+        if fresh and announce and not first_run:
+            lines = [f"Achievement unlocked: {a[0]}" + (f"  -  {a[3]}" if a[3] else "") for a in fresh]
+            self._toast("\n".join(lines))
+            if self.section == "Achievements" and not getattr(self, "is_detail_page", False):
+                self.show_section("Achievements")
+        elif first_run and fresh:
+            self.statusBar().showMessage(f"{len(fresh)} achievements already earned", 5000)
+
+    def _toast(self, text: str) -> None:
+        old = getattr(self, "_toast_label", None)
+        if old is not None:
+            try:
+                old.deleteLater()
+            except RuntimeError:
+                pass
+        label = QLabel(text, self)
+        label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        set_style(
+            label,
+            f"background: rgba(14, 19, 25, 0.96); color: #f4f7fb; border: 1px solid {ACCENT_HEX}; "
+            "border-radius: 16px; padding: 14px 26px; font-size: 14px; font-weight: 700;",
+        )
+        label.adjustSize()
+        label.move(max(10, (self.width() - label.width()) // 2), max(10, self.height() - label.height() - 90))
+        label.show()
+        label.raise_()
+        self._toast_label = label
+        QTimer.singleShot(7000, label.deleteLater)
+
+    def _rank(self) -> tuple[str, int, int | None]:
+        """Rank title, achievements earned, and how many the next rank needs."""
+        count = len(self._unlocked_achievements() & {a[0] for a in self.ACHIEVEMENTS})
+        title, upcoming = self.RANKS[0][1], None
+        for index, (needed, name) in enumerate(self.RANKS):
+            if count >= needed:
+                title = name
+                upcoming = self.RANKS[index + 1][0] if index + 1 < len(self.RANKS) else None
+        return title, count, upcoming
+
+    def _profile_line(self) -> str:
+        title = self._rank()[0]
+        badge = str(self.preferences.value("profile/badge", "") or "")
+        if badge and badge in self._unlocked_achievements():
+            return f"{title}  ·  {badge}"
+        return title
+
+    def _feature_unlocked(self, achievement: str) -> bool:
+        return achievement in self._unlocked_achievements()
+
+    def show_goals(self) -> None:
+        self.show_section("Achievements")
+
+    def _achievements_page(self) -> QWidget:
+        self._check_achievements(announce=False)
+        unlocked = self._unlocked_achievements()
+        title, count, upcoming = self._rank()
+        total = len(self.ACHIEVEMENTS)
+        page, layout = self._settings_shell(
+            "Achievements", f"{title}  ·  {count} of {total} earned"
+        )
+        prefs = self.preferences
+
+        rank_box, card = settings_card("Rank")
+        bar = QProgressBar()
+        bar.setRange(0, max(1, upcoming or count or 1))
+        bar.setValue(count if upcoming else max(1, count))
+        bar.setTextVisible(False)
+        bar.setFixedHeight(10)
+        bar.setMinimumWidth(240)
+        setting_row(
+            card, title,
+            f"{upcoming - count} more for the next rank" if upcoming else "Top rank reached.",
+            bar,
+        )
+        today = dt.date.today()
+        week = sum(
+            int(r["elapsed_seconds"] or 0)
+            for r in self.database.play_sessions_since(8)
+            if self._local_time(r["started_at"]).date() > today - dt.timedelta(days=7)
+        )
+        goal_hours = int(prefs.value("goals/weekly_hours", 10))
+        goal_bar = QProgressBar()
+        goal_bar.setRange(0, max(1, goal_hours * 3600))
+        goal_bar.setValue(min(week, goal_hours * 3600))
+        goal_bar.setTextVisible(False)
+        goal_bar.setFixedHeight(10)
+        goal_bar.setMinimumWidth(240)
+        change = QPushButton("Change goal")
+
+        def set_goal() -> None:
+            value, accepted = QInputDialog.getInt(self, "Weekly goal", "Hours per week", goal_hours, 1, 100)
+            if accepted:
+                prefs.setValue("goals/weekly_hours", value)
+                self.show_section("Achievements")
+
+        change.clicked.connect(set_goal)
+        holder = QWidget()
+        holder_layout = QHBoxLayout(holder)
+        holder_layout.setContentsMargins(0, 0, 0, 0)
+        holder_layout.addWidget(goal_bar)
+        holder_layout.addWidget(change)
+        setting_row(card, "Weekly goal", f"{play_time(week)} of {goal_hours}h this week", holder)
+        if "First session" in unlocked:
+            badge_box = QComboBox()
+            badge_box.setMinimumWidth(190)
+            badge_box.addItem("No badge", "")
+            for achievement in self.ACHIEVEMENTS:
+                if achievement[0] in unlocked:
+                    badge_box.addItem(achievement[0], achievement[0])
+            badge_box.setCurrentIndex(max(0, badge_box.findData(str(prefs.value("profile/badge", "")))))
+            badge_box.currentIndexChanged.connect(lambda _i: prefs.setValue("profile/badge", badge_box.currentData() or ""))
+            setting_row(card, "Profile badge", "Shown next to your rank on Home.", badge_box)
+        layout.addWidget(rank_box)
+
+        rewards, card = settings_card("Rewards")
+        for name, description, _check, reward in self.ACHIEVEMENTS:
+            if not reward:
+                continue
+            state = QLabel("Unlocked" if name in unlocked else f"Needs: {name}")
+            if name in unlocked:
+                set_style(state, f"font-weight: 800; color: {ACCENT_HEX};")
+            setting_row(card, reward, "", state)
+        layout.addWidget(rewards)
+
+        board, card = settings_card("All achievements")
+        for name, description, _check, reward in self.ACHIEVEMENTS:
+            done = name in unlocked
+            state = QLabel("Unlocked" if done else "Locked")
+            if done:
+                set_style(state, f"font-weight: 800; color: {ACCENT_HEX};")
+            setting_row(card, name, description, state)
+        layout.addWidget(board)
+        layout.addStretch(1)
+        return page
+
+    # custom colours and automatic night theme (earned features)
+
+    def _load_custom_theme(self) -> None:
+        prefs = self.preferences
+        themes.set_custom(
+            str(prefs.value("custom/accent", "#7aa2f7")),
+            float(prefs.value("custom/hue", 225)),
+            float(prefs.value("custom/light", 1.0)),
+        )
+
+    def _custom_colours_card(self) -> QFrame:
+        box, card = settings_card("Custom colours")
+        prefs = self.preferences
+        if not self._feature_unlocked("Dedicated"):
+            setting_row(card, "Locked", "Earn the Dedicated achievement (50 hours played) to design your own theme.")
+            return box
+        state = {"timer": None}
+
+        def apply_now() -> None:
+            self._load_custom_theme()
+            if themes.current().name == "Custom":
+                self._restyle_chrome()
+            else:
+                self._set_theme("Custom")
+                return
+            QTimer.singleShot(0, lambda: None)
+
+        def changed() -> None:
+            if state["timer"] is None:
+                timer = QTimer(self)
+                timer.setSingleShot(True)
+                timer.timeout.connect(apply_now)
+                state["timer"] = timer
+            state["timer"].start(450)
+
+        accent_button = QPushButton("Pick colour")
+        swatch = str(prefs.value("custom/accent", "#7aa2f7"))
+        set_style(accent_button, f"border-left: 14px solid {swatch};")
+
+        def pick_accent() -> None:
+            color = QColorDialog.getColor(QColor(str(prefs.value("custom/accent", "#7aa2f7"))), self, "Accent colour")
+            if color.isValid():
+                prefs.setValue("custom/accent", color.name())
+                apply_now()
+                self.show_settings("Appearance")
+
+        accent_button.clicked.connect(pick_accent)
+        setting_row(card, "Accent colour", "Buttons, highlights and glows.", accent_button)
+        hue = QSlider(Qt.Orientation.Horizontal)
+        hue.setRange(0, 359)
+        hue.setMinimumWidth(220)
+        hue.setValue(int(float(prefs.value("custom/hue", 225))))
+        hue.valueChanged.connect(lambda v: (prefs.setValue("custom/hue", v), changed()))
+        setting_row(card, "Background tint", "The colour the dark surfaces lean towards.", hue)
+        light = QSlider(Qt.Orientation.Horizontal)
+        light.setRange(40, 160)
+        light.setMinimumWidth(220)
+        light.setValue(int(float(prefs.value("custom/light", 1.0)) * 100))
+        light.valueChanged.connect(lambda v: (prefs.setValue("custom/light", v / 100), changed()))
+        setting_row(card, "Brightness", "Darker for OLED screens, lighter for bright rooms.", light)
+        use = QPushButton("Use Custom theme")
+        use.clicked.connect(lambda: (self._load_custom_theme(), self._set_theme("Custom")))
+        setting_row(card, "Apply", "", use)
+        return box
+
+    def _auto_night_card(self) -> QFrame | None:
+        if not self._feature_unlocked("Night owl"):
+            return None
+        box, card = settings_card("Automatic night theme")
+        toggle_row(
+            card, "Switch to Moonlight at night",
+            "From 8pm to 7am the Moonlight theme is used, then your own theme comes back.",
+            self.preferences.value("appearance/auto_night", False, type=bool),
+            lambda on: (self.preferences.setValue("appearance/auto_night", on), setattr(self, "_auto_state", None), self._auto_theme_tick()),
+        )
+        return box
+
+    def _auto_theme_tick(self) -> None:
+        if getattr(self, "stack", None) is None:
+            return
+        if not self.preferences.value("appearance/auto_night", False, type=bool):
+            return
+        if not self._feature_unlocked("Night owl"):
+            return
+        hour = time.localtime().tm_hour
+        state = "night" if (hour >= 20 or hour < 7) else "day"
+        if state == getattr(self, "_auto_state", None):
+            return
+        self._auto_state = state
+        current = themes.current().name
+        if state == "night" and current != "Moonlight":
+            self.preferences.setValue("appearance/day_theme", current)
+            self._set_theme("Moonlight")
+        elif state == "day" and current == "Moonlight":
+            self._set_theme(str(self.preferences.value("appearance/day_theme", themes.DEFAULT_THEME)))
+
+    # -- play history, gallery and cover art -------------------------------------------
+
+    @staticmethod
+    def _local_time(stamp: str) -> dt.datetime:
+        try:
+            moment = dt.datetime.strptime(stamp[:19], "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            return dt.datetime.now()
+        return moment.replace(tzinfo=dt.timezone.utc).astimezone().replace(tzinfo=None)
+
+    def _extra_page(self, title: str, subtitle: str = "") -> tuple[QWidget, QVBoxLayout]:
+        self._grid_refresh = None
+        self.is_detail_page = True
+        self.is_placeify_page = False
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(4, 4, 4, 10)
+        layout.setSpacing(14)
+        back = QPushButton("\u2190  Back")
+        back.setProperty("pill", True)
+        back.clicked.connect(lambda: self.show_section(self.section))
+        layout.addWidget(back, 0, Qt.AlignmentFlag.AlignLeft)
+        heading = QLabel(title)
+        set_style(heading, "font-size: 26px; font-weight: 800;")
+        layout.addWidget(heading)
+        if subtitle:
+            layout.addWidget(muted_label(subtitle))
+        return page, layout
+
+    def show_history(self) -> None:
+        sessions = self.database.play_sessions_since(400)
+        today = dt.date.today()
+        per_day: dict[dt.date, int] = {}
+        per_game: dict[str, int] = {}
+        for row in sessions:
+            when = self._local_time(row["started_at"])
+            seconds = int(row["elapsed_seconds"] or 0)
+            per_day[when.date()] = per_day.get(when.date(), 0) + seconds
+            if when.date() >= today - dt.timedelta(days=29):
+                per_game[row["title"]] = per_game.get(row["title"], 0) + seconds
+        week = sum(v for d, v in per_day.items() if d > today - dt.timedelta(days=7))
+        month = sum(v for d, v in per_day.items() if d > today - dt.timedelta(days=30))
+        streak = 0
+        day = today if per_day.get(today) else today - dt.timedelta(days=1)
+        while per_day.get(day):
+            streak += 1
+            day -= dt.timedelta(days=1)
+        page, layout = self._extra_page("Play history", "Based on the sessions recorded by this launcher.")
+        stats = QHBoxLayout()
+        stats.setSpacing(12)
+        top_game = max(per_game.items(), key=lambda kv: kv[1])[0] if per_game else "-"
+        for label, value in (
+            ("Last 7 days", play_time(week)),
+            ("Last 30 days", play_time(month)),
+            ("Day streak", f"{streak} day{'s' if streak != 1 else ''}"),
+            ("Most played (30 days)", self._short(top_game, 22)),
+        ):
+            card = panel()
+            card_layout = QVBoxLayout(card)
+            card_layout.setContentsMargins(18, 14, 18, 14)
+            card_layout.setSpacing(2)
+            card_layout.addWidget(eyebrow(label))
+            big = QLabel(value)
+            set_style(big, "font-size: 20px; font-weight: 800;")
+            card_layout.addWidget(big)
+            stats.addWidget(card, 1)
+        layout.addLayout(stats)
+        days = [today - dt.timedelta(days=13 - i) for i in range(14)]
+        layout.addWidget(eyebrow("Last 14 days"))
+        layout.addWidget(DayBars([per_day.get(d, 0) for d in days], [f"{d.day}" for d in days]))
+        by_platform: dict[str, int] = {}
+        for row in sessions:
+            if self._local_time(row["started_at"]).date() >= today - dt.timedelta(days=29):
+                key = row.get("platform") or "Applications"
+                by_platform[key] = by_platform.get(key, 0) + int(row["elapsed_seconds"] or 0)
+        if by_platform:
+            layout.addWidget(eyebrow("By platform, last 30 days"))
+            biggest = max(by_platform.values()) or 1
+            for name, seconds in sorted(by_platform.items(), key=lambda kv: -kv[1])[:8]:
+                line = QHBoxLayout()
+                label = QLabel(self._short(name, 22))
+                label.setMinimumWidth(170)
+                line.addWidget(label)
+                bar = QProgressBar()
+                bar.setRange(0, biggest)
+                bar.setValue(seconds)
+                bar.setTextVisible(False)
+                bar.setFixedHeight(10)
+                line.addWidget(bar, 1)
+                line.addWidget(muted_label(play_time(seconds)))
+                holder = QWidget()
+                holder.setLayout(line)
+                layout.addWidget(holder)
+        layout.addWidget(eyebrow("Recent sessions"))
+        if not sessions:
+            layout.addWidget(muted_label("Nothing recorded yet. Play something and it will show up here."))
+        for row in sessions[:30]:
+            when = self._local_time(row["started_at"])
+            line = QHBoxLayout()
+            name = QLabel(self._short(row["title"], 44))
+            line.addWidget(name, 1)
+            line.addWidget(muted_label(f"{when:%a %d %b, %H:%M}"))
+            line.addWidget(muted_label(play_time(row["elapsed_seconds"]) if row["elapsed_seconds"] else "in progress"))
+            holder = QWidget()
+            holder.setLayout(line)
+            layout.addWidget(holder)
+        layout.addStretch(1)
+        self._set_page(self._scroll_area(page))
+
+    IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
+
+    def _gallery_folders(self) -> list[Path]:
+        folders: list[Path] = []
+        home = Path.home()
+        for guess in (home / "Pictures" / "Screenshots", home / "Videos" / "Captures"):
+            folders.append(guess)
+        saved = str(self.preferences.value("gallery/folders", "") or "")
+        folders += [Path(line) for line in saved.split("\n") if line.strip()]
+        for profile in self.database.list_profiles():
+            exe = getattr(profile, "executable_path", "")
+            if exe:
+                folders.append(Path(exe).parent / "screenshots")
+        seen, result = set(), []
+        for folder in folders:
+            key = str(folder).lower()
+            if key not in seen and folder.is_dir():
+                seen.add(key)
+                result.append(folder)
+        return result
+
+    def _gallery_images(self, game: Game | None) -> list[Path]:
+        found: list[tuple[float, Path]] = []
+        for folder in self._gallery_folders():
+            count = 0
+            for path in folder.rglob("*"):
+                if path.suffix.lower() in self.IMAGE_TYPES:
+                    try:
+                        found.append((path.stat().st_mtime, path))
+                    except OSError:
+                        continue
+                    count += 1
+                    if count > 4000:
+                        break
+        found.sort(key=lambda item: item[0], reverse=True)
+        images = [path for _, path in found]
+        if game is not None:
+            words = [w for w in re.split(r"[^a-z0-9]+", game.title.lower()) if len(w) > 1]
+            if words:
+                def hit(path: Path) -> bool:
+                    text = re.sub(r"[^a-z0-9]+", " ", f"{path.parent.name} {path.stem}".lower())
+                    return all(w in text for w in words)
+                images = [p for p in images if hit(p)]
+        return images
+
+    def _choose_gallery_folders(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, "Add a screenshot folder")
+        if not folder:
+            return
+        saved = [l for l in str(self.preferences.value("gallery/folders", "") or "").split("\n") if l]
+        if folder not in saved:
+            saved.append(folder)
+        self.preferences.setValue("gallery/folders", "\n".join(saved))
+        self.statusBar().showMessage(f"Added {folder} to the screenshot gallery", 4000)
+
+    def show_gallery(self, game_id: int | None = None) -> None:
+        game = self.database.get_game(game_id) if isinstance(game_id, int) else None
+        images = self._gallery_images(game)
+        page, layout = self._extra_page(
+            f"Screenshots: {game.title}" if game else "Screenshot gallery",
+            f"{len(images)} image{'s' if len(images) != 1 else ''} found"
+            + ("  \u00b7  matched on the game's title in the file or folder name" if game else ""),
+        )
+        if not images:
+            layout.addWidget(muted_label(
+                "No screenshots found. Add a folder in Settings > Library > Screenshot folders."
+            ))
+            add = QPushButton("Add a folder")
+            add.clicked.connect(lambda: (self._choose_gallery_folders(), self.show_gallery(game_id)))
+            layout.addWidget(add, 0, Qt.AlignmentFlag.AlignLeft)
+        grid_host = QWidget()
+        grid = QGridLayout(grid_host)
+        grid.setSpacing(10)
+        layout.addWidget(grid_host)
+        more = QPushButton("Show more")
+        layout.addWidget(more, 0, Qt.AlignmentFlag.AlignLeft)
+        state = {"shown": 0}
+        columns = 4
+
+        def add_batch() -> None:
+            for path in images[state["shown"] : state["shown"] + 24]:
+                index = state["shown"]
+                pixmap = QPixmap(str(path)).scaled(
+                    240, 135, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+                )
+                button = QPushButton()
+                button.setIcon(QIcon(pixmap))
+                button.setIconSize(pixmap.size())
+                button.setFixedSize(256, 150)
+                button.setToolTip(path.name)
+                button.clicked.connect(lambda checked=False, i=index: ScreenshotViewer(images, i, self).exec())
+                grid.addWidget(button, index // columns, index % columns)
+                state["shown"] += 1
+            more.setVisible(state["shown"] < len(images))
+
+        more.clicked.connect(add_batch)
+        add_batch()
+        layout.addStretch(1)
+        self._set_page(self._scroll_area(page))
+
+    def _save_cover_bytes(self, game: Game, data: bytes) -> None:
+        target = self.database.artwork_directory / f"{game.id}_found.png"
+        target.write_bytes(data)
+        stored = self.database.copy_artwork(target, game.id)
+        self.database.update_game_metadata(
+            game.id,
+            description=game.description, developer=game.developer, publisher=game.publisher,
+            release_date=game.release_date, artwork_path=stored,
+            background_artwork_path=game.background_artwork_path,
+            favorite=game.favorite, profile_id=game.profile_id,
+        )
+        try:
+            target.unlink()
+        except OSError:
+            pass
+
+    def _find_cover_for(self, game: Game) -> None:
+        if artwork.system_folder(game.platform or "") is None:
+            QMessageBox.information(
+                self, "Cover art",
+                "This game's platform isn't one the cover server knows. Set its platform "
+                "(for example NES, SNES, Game Boy Advance) or add the art yourself in Edit details.",
+            )
+            return
+        self.statusBar().showMessage(f"Looking for cover art for {game.title}...")
+        task = AuthTask(lambda: artwork.find_cover(game.title, game.platform or "", game.path), self, game)
+        task.done.connect(self._cover_found)
+        self._cover_tasks = getattr(self, "_cover_tasks", []) + [task]
+        task.start()
+
+    def _cover_found(self, game, data, error) -> None:
+        if error is not None or not data:
+            self.statusBar().showMessage(f"No cover found for {game.title}", 5000)
+            return
+        try:
+            self._save_cover_bytes(game, data)
+        except (OSError, sqlite3.Error, ValueError) as caught:
+            QMessageBox.warning(self, "Cover not saved", str(caught))
+            return
+        self.statusBar().showMessage(f"Cover added for {game.title}", 5000)
+        if getattr(self, "is_detail_page", False) and getattr(self, "_detail_game_id", None) == game.id:
+            self.open_game(game.id)
+
+    def _find_missing_covers(self) -> None:
+        missing = [
+            g for g in self.database.list_games()
+            if not g.artwork_path and artwork.system_folder(g.platform or "")
+        ]
+        if not missing:
+            QMessageBox.information(self, "Cover art", "Every game with a known platform already has a cover.")
+            return
+        if QMessageBox.question(
+            self, "Find cover art",
+            f"Look up box art online for {len(missing)} game(s)? This can take a while.",
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        progress = QProgressDialog("Finding covers...", "Stop", 0, len(missing), self)
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.setMinimumDuration(0)
+        results = {"found": 0, "done": 0}
+        queue = list(missing)
+
+        def next_one() -> None:
+            if progress.wasCanceled() or not queue:
+                progress.close()
+                self.statusBar().showMessage(f"Covers found: {results['found']} of {results['done']} looked up", 8000)
+                self._rebuild_view()
+                return
+            game = queue.pop(0)
+            progress.setLabelText(game.title)
+            task = AuthTask(lambda g=game: artwork.find_cover(g.title, g.platform or "", g.path), self, game)
+
+            def finished(g, data, error) -> None:
+                results["done"] += 1
+                progress.setValue(results["done"])
+                if data and error is None:
+                    try:
+                        self._save_cover_bytes(g, data)
+                        results["found"] += 1
+                    except (OSError, sqlite3.Error, ValueError):
+                        pass
+                next_one()
+
+            task.done.connect(finished)
+            self._cover_tasks = getattr(self, "_cover_tasks", []) + [task]
+            task.start()
+
+        next_one()
+
     def _find_duplicates(self) -> None:
         groups: dict[str, list] = {}
         for game in self.database.list_games():
@@ -4497,7 +6098,7 @@ class MainWindow(QMainWindow):
             "Keyboard shortcuts",
             "Ctrl+K    Search everything\n"
             "Ctrl+F    Search the library\n"
-            "Ctrl+1…3  Home, Library, Settings\n"
+            "Ctrl+1…4  Home, Library, Achievements, Settings\n"
             "F1        This list\n"
             "F11       Full screen on/off\n"
             "X         More info on the selected game\n"
@@ -4550,145 +6151,129 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Start with Windows", f"Couldn't change that: {error}")
 
     def _library_settings_page(self, embedded: bool = False) -> QWidget:
-        page = QWidget()
-        outer = QVBoxLayout(page)
-        outer.setContentsMargins(2, 4, 2, 4)
-        outer.setSpacing(12)
-        title = QLabel("Library")
-        set_style(title, "font-size: 22px; font-weight: 800;")
-        outer.addWidget(title)
-        host = QWidget()
-        layout = QVBoxLayout(host)
-        layout.setContentsMargins(0, 0, 8, 0)
-        layout.setSpacing(14)
+        page, layout = self._settings_shell("Library", self._library_stats().replace("\n", "  ·  "))
+        prefs = self.preferences
 
-        def note(text: str) -> QLabel:
-            label = muted_label(text)
-            label.setWordWrap(True)
-            return label
-
-        def row(label: str, widget: QWidget, box: QVBoxLayout) -> None:
-            line = QHBoxLayout()
-            line.addWidget(QLabel(label), 1)
-            line.addWidget(widget)
-            box.addLayout(line)
-
-        look = panel()
-        look_layout = QVBoxLayout(look)
-        look_layout.setContentsMargins(22, 18, 22, 18)
-        look_layout.setSpacing(8)
-        look_layout.addWidget(eyebrow("Browsing"))
+        browse, card = settings_card("Browsing")
         tile_box = QComboBox()
-        tile_box.setMinimumWidth(190)
+        tile_box.setMinimumWidth(170)
         for label, value in self.TILE_SIZES:
             tile_box.addItem(label, value)
-        current_tile = float(self.preferences.value("library/tile_scale", 1.0))
-        tile_box.setCurrentIndex(max(0, min(range(len(self.TILE_SIZES)), key=lambda i: abs(self.TILE_SIZES[i][1] - current_tile))))
+        current_tile = float(prefs.value("library/tile_scale", 1.0))
+        tile_box.setCurrentIndex(
+            max(0, min(range(len(self.TILE_SIZES)), key=lambda i: abs(self.TILE_SIZES[i][1] - current_tile)))
+        )
         tile_box.currentIndexChanged.connect(lambda _i: self._set_tile_scale(tile_box.currentData()))
-        row("Cover size", tile_box, look_layout)
+        setting_row(card, "Cover size", "", tile_box)
         view_box = QComboBox()
-        view_box.setMinimumWidth(190)
-        view_box.addItem("Grid of covers", "grid")
-        view_box.addItem("List", "list")
-        view_box.setCurrentIndex(max(0, view_box.findData(str(self.preferences.value("library/view", "grid")))))
+        view_box.setMinimumWidth(170)
+        for label, value in self.VIEW_MODES:
+            view_box.addItem(label, value)
+        view_box.setCurrentIndex(max(0, view_box.findData(str(prefs.value("library/view", "grid")))))
         view_box.currentIndexChanged.connect(lambda _i: self._set_library_view(view_box.currentData()))
-        row("Library view", view_box, look_layout)
+        setting_row(card, "View", "", view_box)
         sort_box = QComboBox()
-        sort_box.setMinimumWidth(190)
+        sort_box.setMinimumWidth(170)
         for label, value in self.SORT_MODES:
             sort_box.addItem(label, value)
-        sort_box.setCurrentIndex(max(0, sort_box.findData(str(self.preferences.value("library/sort", "default")))))
-        sort_box.currentIndexChanged.connect(
-            lambda _i: self.preferences.setValue("library/sort", sort_box.currentData())
-        )
-        row("Sort library by", sort_box, look_layout)
-        look_layout.addWidget(note("Cover size, view and sort apply to the Library page."))
-        layout.addWidget(look)
+        sort_box.setCurrentIndex(max(0, sort_box.findData(str(prefs.value("library/sort", "default")))))
+        sort_box.currentIndexChanged.connect(lambda _i: prefs.setValue("library/sort", sort_box.currentData()))
+        setting_row(card, "Sort by", "", sort_box)
+        layout.addWidget(browse)
 
-        home_box = panel()
-        home_layout = QVBoxLayout(home_box)
-        home_layout.setContentsMargins(22, 18, 22, 18)
-        home_layout.setSpacing(8)
-        home_layout.addWidget(eyebrow("Home screen rows"))
+        home, card = settings_card("Home screen")
         for key, label in (
-            ("show_recent", "Recently played"),
-            ("show_installed", "Installed games"),
-            ("show_favorites", "Favorites"),
-            ("show_emulators", "Emulator center"),
+            ("show_recent", "Recently played row"),
+            ("show_installed", "Installed games row"),
+            ("show_favorites", "Favorites card"),
+            ("show_emulators", "Emulators in the side card"),
         ):
-            check = QCheckBox(label)
-            check.setChecked(self.preferences.value(f"home/{key}", True, type=bool))
-            check.toggled.connect(lambda on, k=key: self.preferences.setValue(f"home/{k}", on))
-            home_layout.addWidget(check)
-        layout.addWidget(home_box)
-
-        background = panel()
-        bg_layout = QVBoxLayout(background)
-        bg_layout.setContentsMargins(22, 18, 22, 18)
-        bg_layout.setSpacing(8)
-        bg_layout.addWidget(eyebrow("Background"))
-        saved = str(self.preferences.value("appearance/background", ""))
-        has_bg = bool(saved) and Path(saved).is_file()
-        bg_layout.addWidget(note(f"Using your picture: {Path(saved).name}" if has_bg else "Using the theme's own background."))
-        buttons = QHBoxLayout()
-        self._bg_button = QPushButton("🖼  Choose a picture…")
-        self._bg_button.clicked.connect(self._choose_background)
-        buttons.addWidget(self._bg_button)
-        remove = QPushButton("Remove")
-        remove.setEnabled(has_bg)
-        remove.clicked.connect(self._clear_background)
-        buttons.addWidget(remove)
-        buttons.addStretch(1)
-        bg_layout.addLayout(buttons)
-        dim_row = QHBoxLayout()
-        dim_row.addWidget(QLabel("Darken the picture"), 1)
-        dim = QSlider(Qt.Orientation.Horizontal)
-        dim.setRange(0, 90)
-        dim.setSingleStep(5)
-        dim.setPageStep(10)
-        dim.setMinimumWidth(220)
-        dim.setValue(int(self.preferences.value("appearance/background_dim", 45)))
-        dim.valueChanged.connect(self._set_background_dim)
-        dim_row.addWidget(dim)
-        bg_layout.addLayout(dim_row)
-        bg_layout.addWidget(note("Any PNG, JPG, BMP or WEBP picture. Darker keeps the text easy to read."))
-        layout.addWidget(background)
-
-        tools = panel()
-        tools_layout = QVBoxLayout(tools)
-        tools_layout.setContentsMargins(22, 18, 22, 18)
-        tools_layout.setSpacing(8)
-        tools_layout.addWidget(eyebrow("Library tools"))
-        tools_layout.addWidget(note(self._library_stats()))
-        tool_buttons = QGridLayout()
-        tool_buttons.setSpacing(8)
-        for index, (label, handler) in enumerate(
-            (
-                ("🔎  Check for missing files", self._check_missing_files),
-                ("💾  Back up my data", self._backup_data),
-                ("📤  Export UI settings", self._export_ui_settings),
-                ("📥  Import UI settings", self._import_ui_settings),
-                ("📂  Open data folder", self._open_data_folder),
-                ("🧹  Find duplicates", self._find_duplicates),
-                ("🎲  Surprise me", self._surprise_me),
+            toggle_row(
+                card, label, "",
+                prefs.value(f"home/{key}", key != "show_installed", type=bool),
+                lambda on, k=key: prefs.setValue(f"home/{k}", on),
             )
-        ):
-            button = QPushButton(label)
-            button.clicked.connect(lambda checked=False, h=handler: h())
-            tool_buttons.addWidget(button, index // 2, index % 2)
-        tools_layout.addLayout(tool_buttons)
-        tools_layout.addWidget(
-            note("A backup zips your library, cover art and settings (not your music or tools). Missing-file checks only remove library entries, never files.")
-        )
-        if sys.platform == "win32":
-            autostart = QCheckBox("Start the launcher when Windows starts")
-            autostart.setChecked(self._autostart_enabled())
-            autostart.toggled.connect(self._set_autostart)
-            tools_layout.addWidget(autostart)
-        layout.addWidget(tools)
+        layout.addWidget(home)
 
+        activity, card = settings_card("Activity")
+        hist = QPushButton("Open")
+        hist.clicked.connect(self.show_history)
+        button_row(card, "Play history", "Time played per day, streaks and recent sessions.", hist)
+        gal = QPushButton("Open")
+        gal.clicked.connect(self.show_gallery)
+        button_row(card, "Screenshot gallery", "Browse screenshots from your screenshot folders.", gal)
+        goals = QPushButton("Open")
+        goals.clicked.connect(self.show_goals)
+        button_row(card, "Goals and achievements", "Weekly goal, milestones and badges.", goals)
+        limit_box = QComboBox()
+        for label, minutes in (("Off", 0), ("1 hour", 60), ("2 hours", 120), ("3 hours", 180), ("4 hours", 240), ("6 hours", 360)):
+            limit_box.addItem(label, minutes)
+        limit_box.setCurrentIndex(max(0, limit_box.findData(int(prefs.value("limit/daily_minutes", 0)))))
+        limit_box.currentIndexChanged.connect(lambda _i: prefs.setValue("limit/daily_minutes", int(limit_box.currentData())))
+        setting_row(card, "Daily play limit", "Asks before starting a game once you've played this much today.", limit_box)
+        nxt = QPushButton("Open")
+        nxt.clicked.connect(self.show_up_next)
+        button_row(card, "Up next", "Your queue of games to play.", nxt)
+        sleep_box = QComboBox()
+        for label, minutes in (("Off", 0), ("30 minutes", 30), ("45 minutes", 45), ("1 hour", 60), ("90 minutes", 90), ("2 hours", 120), ("3 hours", 180)):
+            sleep_box.addItem(label, minutes)
+        sleep_box.setCurrentIndex(max(0, sleep_box.findData(int(prefs.value("sleep/minutes", 0)))))
+        sleep_box.currentIndexChanged.connect(lambda _i: prefs.setValue("sleep/minutes", int(sleep_box.currentData())))
+        setting_row(card, "Sleep timer", "Pauses the game after this long and asks whether to keep playing.", sleep_box)
+        folders = QPushButton("Choose")
+        folders.clicked.connect(self._choose_gallery_folders)
+        button_row(card, "Screenshot folders", "Extra folders to look in.", folders)
+        covers = QPushButton("Find")
+        covers.clicked.connect(self._find_missing_covers)
+        button_row(card, "Cover art for ROMs", "Download box art for ROMs that have none. Needs internet.", covers)
+        layout.addWidget(activity)
+
+        watch, card = settings_card("Watched folders")
+        toggle_row(
+            card, "Scan on start", "New ROMs in these folders are added when the launcher opens.",
+            prefs.value("scan/on_start", True, type=bool),
+            lambda on: prefs.setValue("scan/on_start", on),
+        )
+        for entry in self._watched_folders():
+            remove = QPushButton("Remove")
+            remove.clicked.connect(lambda checked=False, e=entry: self._remove_watched_folder(e))
+            label = entry["path"] + (f"  ({entry['platform']})" if entry.get("platform") else "")
+            button_row(card, self._short(label, 46), "", remove)
+        add_folder = QPushButton("Add folder")
+        add_folder.clicked.connect(self._add_watched_folder)
+        scan_now = QPushButton("Scan now")
+        scan_now.clicked.connect(self._scan_watched_folders)
+        button_row(card, "Folders", "Pick a folder and the emulator it belongs to.", add_folder, scan_now)
+        layout.addWidget(watch)
+
+        tools, card = settings_card("Maintenance")
+        check = QPushButton("Check")
+        check.clicked.connect(self._check_missing_files)
+        button_row(card, "Missing files", "Find entries whose file was moved or deleted.", check)
+        dupes = QPushButton("Find")
+        dupes.clicked.connect(self._find_duplicates)
+        button_row(card, "Duplicates", "Find repeated titles. The oldest entry is kept.", dupes)
+        csv_button = QPushButton("Export")
+        csv_button.clicked.connect(self._export_csv)
+        button_row(card, "Library list", "Save your games, play time, tags and status as a CSV file.", csv_button)
+        backup = QPushButton("Back up")
+        backup.clicked.connect(self._backup_data)
+        button_row(card, "Backup", "Zip your library, cover art and settings.", backup)
+        export = QPushButton("Export")
+        export.clicked.connect(self._export_ui_settings)
+        load = QPushButton("Import")
+        load.clicked.connect(self._import_ui_settings)
+        button_row(card, "Look and layout", "Save or load your UI settings as a file.", export, load)
+        folder = QPushButton("Open")
+        folder.clicked.connect(self._open_data_folder)
+        button_row(card, "Data folder", "", folder)
+        if sys.platform == "win32":
+            toggle_row(
+                card, "Start with Windows", "",
+                self._autostart_enabled(), self._set_autostart,
+            )
+        layout.addWidget(tools)
         layout.addStretch(1)
-        outer.addWidget(self._scroll_area(host), 1)
         return page
 
     # -- appearance: look, navigation, background, secret mode -------------------------------
@@ -4712,36 +6297,20 @@ class MainWindow(QMainWindow):
         unlocked = self._unlocked_names()
         return [theme for theme in themes.THEMES if not theme.secret or theme.name in unlocked]
 
+    def _theme_locked(self, theme) -> bool:
+        return bool(theme.unlock) and theme.unlock not in self._unlocked_achievements()
+
     def _appearance_page(self, embedded: bool = False) -> QWidget:
-        page = QWidget()
-        outer = QVBoxLayout(page)
-        outer.setContentsMargins(2, 4, 2, 4)
-        outer.setSpacing(12)
-        title = QLabel("Appearance")
-        set_style(title, "font-size: 22px; font-weight: 800;")
-        outer.addWidget(title)
-        host = QWidget()
-        layout = QVBoxLayout(host)
-        layout.setContentsMargins(0, 0, 8, 0)
-        layout.setSpacing(14)
-
-        def note(text: str) -> QLabel:
-            label = muted_label(text)
-            label.setWordWrap(True)
-            return label
-
-        def row(label: str, widget: QWidget, box: QVBoxLayout) -> None:
-            line = QHBoxLayout()
-            line.addWidget(QLabel(label), 1)
-            line.addWidget(widget)
-            box.addLayout(line)
+        page, layout = self._settings_shell("Appearance", "Colours, layout and background.")
+        prefs = self.preferences
 
         theme_box = panel()
         theme_layout = QVBoxLayout(theme_box)
-        theme_layout.setContentsMargins(22, 18, 22, 18)
-        theme_layout.setSpacing(8)
-        theme_layout.addWidget(eyebrow("Theme"))
-        theme_layout.addWidget(note("Pick the colours of the whole launcher. It changes straight away."))
+        theme_layout.setContentsMargins(26, 20, 26, 20)
+        theme_layout.setSpacing(12)
+        head = QLabel("Theme")
+        set_style(head, "font-size: 13px; font-weight: 700; color: #8f9bb0;")
+        theme_layout.addWidget(head)
         swatches = QGridLayout()
         swatches.setSpacing(8)
         self._theme_buttons = {}
@@ -4752,76 +6321,98 @@ class MainWindow(QMainWindow):
             swatch.setCursor(Qt.CursorShape.PointingHandCursor)
             # raw colours on purpose: each swatch shows its own theme, whatever is active
             swatch.setStyleSheet(
-                f"QPushButton {{ border-left: 12px solid {theme.accent}; text-align: left; }}"
-                f"QPushButton:checked {{ background: rgba(255, 255, 255, 0.16); }}"
+                f"QPushButton {{ border-left: 10px solid {theme.accent}; text-align: left; padding-left: 14px; }}"
+                f"QPushButton:checked {{ background: rgba(255, 255, 255, 0.16); border-color: {theme.accent}; }}"
             )
+            if self._theme_locked(theme):
+                swatch.setText(f"{theme.name}  (locked)")
+                swatch.setEnabled(False)
+                swatch.setToolTip(f"Unlocked by the {theme.unlock} achievement")
             swatch.clicked.connect(lambda checked=False, name=theme.name: self._set_theme(name))
             self._theme_buttons[theme.name] = swatch
             swatches.addWidget(swatch, index // 4, index % 4)
         theme_layout.addLayout(swatches)
         layout.addWidget(theme_box)
 
-        quick = panel()
-        quick_layout = QVBoxLayout(quick)
-        quick_layout.setContentsMargins(22, 18, 22, 18)
-        quick_layout.setSpacing(8)
-        quick_layout.addWidget(eyebrow("UI style presets"))
-        quick_layout.addWidget(note("One click changes the navigation, corners, text size, tile size and view together. You can still tweak each one below."))
-        preset_grid = QGridLayout()
-        preset_grid.setSpacing(8)
-        for index, (name, preset) in enumerate(self.PRESETS.items()):
+        style_box, card = settings_card("Style presets")
+        preset_row = QWidget()
+        preset_layout = QHBoxLayout(preset_row)
+        preset_layout.setContentsMargins(0, 10, 0, 10)
+        preset_layout.setSpacing(8)
+        for name, preset in self.PRESETS.items():
             button = QPushButton(name)
             button.setToolTip(preset["about"])
             button.clicked.connect(lambda checked=False, n=name: self._apply_preset(n))
-            preset_grid.addWidget(button, index // 2, index % 2)
-        quick_layout.addLayout(preset_grid)
-        layout.addWidget(quick)
+            preset_layout.addWidget(button)
+        preset_layout.addStretch(1)
+        card.addWidget(preset_row)
+        layout.addWidget(style_box)
 
-        look = panel()
-        look_layout = QVBoxLayout(look)
-        look_layout.setContentsMargins(22, 18, 22, 18)
-        look_layout.setSpacing(8)
-        look_layout.addWidget(eyebrow("Layout and look"))
+        look, card = settings_card("Layout")
         nav = QComboBox()
-        nav.setMinimumWidth(190)
+        nav.setMinimumWidth(170)
         for label, value in (("Top bar", "top"), ("Bottom bar", "bottom"), ("Side menu", "left")):
             nav.addItem(label, value)
-        nav.setCurrentIndex(max(0, nav.findData(str(self.preferences.value("appearance/nav", "top")))))
+        nav.setCurrentIndex(max(0, nav.findData(str(prefs.value("appearance/nav", "top")))))
         nav.currentIndexChanged.connect(lambda _i: self._set_nav(nav.currentData()))
-        row("Navigation", nav, look_layout)
+        setting_row(card, "Navigation", "", nav)
         corners = QComboBox()
-        corners.setMinimumWidth(190)
+        corners.setMinimumWidth(170)
         for label, value in (("Sharp", "sharp"), ("Rounded", "rounded"), ("Extra round", "pill")):
             corners.addItem(label, value)
-        corners.setCurrentIndex(
-            max(0, corners.findData(str(self.preferences.value("appearance/corners", "rounded"))))
-        )
+        corners.setCurrentIndex(max(0, corners.findData(str(prefs.value("appearance/corners", "rounded")))))
         corners.currentIndexChanged.connect(lambda _i: self._set_corners(corners.currentData()))
-        row("Corners", corners, look_layout)
+        setting_row(card, "Corners", "", corners)
         sizes = QComboBox()
-        sizes.setMinimumWidth(190)
+        sizes.setMinimumWidth(170)
         for label, value in self.TEXT_SIZES:
             sizes.addItem(label, value)
-        current_size = float(self.preferences.value("appearance/text_size", 1.0))
-        sizes.setCurrentIndex(max(0, min(range(len(self.TEXT_SIZES)), key=lambda i: abs(self.TEXT_SIZES[i][1] - current_size))))
+        current_size = float(prefs.value("appearance/text_size", 1.0))
+        sizes.setCurrentIndex(
+            max(0, min(range(len(self.TEXT_SIZES)), key=lambda i: abs(self.TEXT_SIZES[i][1] - current_size)))
+        )
         sizes.currentIndexChanged.connect(lambda _i: self._set_text_size(sizes.currentData()))
-        row("Text size", sizes, look_layout)
-        look_layout.addWidget(note("Changes apply straight away. Buttons and text also get bigger with Big Picture."))
-        reset = QPushButton("↺  Reset layout and look to default")
+        setting_row(card, "Text size", "Big Picture makes it larger still.", sizes)
+        reset = QPushButton("Reset")
         reset.clicked.connect(self._reset_look)
-        look_layout.addWidget(reset, 0, Qt.AlignmentFlag.AlignLeft)
+        setting_row(card, "Reset layout and look", "Back to the defaults. Theme and background stay.", reset)
         layout.addWidget(look)
 
-        if self._unlocked_names():
-            secret = panel()
-            secret_layout = QVBoxLayout(secret)
-            secret_layout.setContentsMargins(22, 18, 22, 18)
-            secret_layout.addWidget(eyebrow("Secret"))
-            secret_layout.addWidget(note("Secret themes you've found are on the Theme list. Type a secret's name again anywhere to switch it on or off."))
-            layout.addWidget(secret)
+        background, card = settings_card("Background")
+        saved = str(prefs.value("appearance/background", ""))
+        has_bg = bool(saved) and Path(saved).is_file()
+        self._bg_button = QPushButton("Choose")
+        self._bg_button.clicked.connect(self._choose_background)
+        remove = QPushButton("Remove")
+        remove.setEnabled(has_bg)
+        remove.clicked.connect(self._clear_background)
+        button_row(
+            card, "Picture",
+            Path(saved).name if has_bg else "Using the theme's own background.",
+            self._bg_button, remove,
+        )
+        dim = QSlider(Qt.Orientation.Horizontal)
+        dim.setRange(0, 90)
+        dim.setSingleStep(5)
+        dim.setPageStep(10)
+        dim.setMinimumWidth(220)
+        dim.setValue(int(prefs.value("appearance/background_dim", 45)))
+        dim.valueChanged.connect(self._set_background_dim)
+        setting_row(card, "Darken the picture", "Darker keeps text easy to read.", dim)
+        layout.addWidget(background)
 
+        layout.addWidget(self._custom_colours_card())
+        night_card = self._auto_night_card()
+        if night_card is not None:
+            layout.addWidget(night_card)
+        if self._unlocked_names():
+            secret, card = settings_card("Secret themes")
+            setting_row(
+                card, "Unlocked",
+                "Found themes are in the list above. Type a secret's name again anywhere to switch it off.",
+            )
+            layout.addWidget(secret)
         layout.addStretch(1)
-        outer.addWidget(self._scroll_area(host), 1)
         return page
 
     TILE_SIZES = (("Small", 0.8), ("Medium", 1.0), ("Large", 1.2))
@@ -4833,10 +6424,10 @@ class MainWindow(QMainWindow):
                     "about": "Side menu, sharp corners and small covers: more on screen."},
         "Compact list": {"nav": "left", "corners": "sharp", "text_size": 0.9, "tile_scale": 0.8, "view": "list",
                          "about": "Side menu with the library as a tidy list."},
-        "Big screen": {"nav": "bottom", "corners": "pill", "text_size": 1.3, "tile_scale": 1.2, "view": "grid",
-                       "about": "Bottom bar, huge text and covers for the couch."},
-        "Soft": {"nav": "top", "corners": "pill", "text_size": 1.15, "tile_scale": 1.0, "view": "grid",
-                 "about": "Extra-round corners and slightly larger text."},
+        "Big screen": {"nav": "bottom", "corners": "pill", "text_size": 1.3, "tile_scale": 1.0, "view": "hub",
+                       "about": "Bottom bar, big text and the Switch-style hub row."},
+        "Soft": {"nav": "top", "corners": "pill", "text_size": 1.15, "tile_scale": 1.0, "view": "wide",
+                 "about": "Extra-round corners and wide cards."},
     }
 
     def _apply_preset(self, name: str) -> None:
@@ -4855,7 +6446,8 @@ class MainWindow(QMainWindow):
     def _apply_all(self) -> None:
         """Re-read every look setting and refresh the whole window."""
         self._load_look()
-        themes.set_current(str(self.preferences.value("general/theme", "Emerald")))
+        self._load_custom_theme()
+        themes.set_current(str(self.preferences.value("general/theme", themes.DEFAULT_THEME)))
         self._restyle_chrome()
         self._apply_nav_position()
         self._apply_background()
@@ -4969,6 +6561,9 @@ class MainWindow(QMainWindow):
             "chudbait": lambda: self._toggle_secret("Chudbait"),
             "matrix": lambda: self._toggle_secret("Terminal"),
             "vapor": lambda: self._toggle_secret("Vaporwave"),
+            "obsidian": lambda: self._toggle_secret("Obsidian"),
+            "deepsea": lambda: self._toggle_secret("Deep Sea"),
+            "sakura": lambda: self._toggle_secret("Sakura"),
             "party": self._party,
             "stats": self._show_stats,
             "credits": self._show_credits,
@@ -5025,20 +6620,20 @@ class MainWindow(QMainWindow):
     def _toggle_secret(self, name: str) -> None:
         """Switch a hidden theme on (unlocking it), or back off to the theme you had."""
         if themes.current().name == name:
-            self._set_theme(str(self.preferences.value("appearance/previous_theme", "Emerald")))
+            self._set_theme(str(self.preferences.value("appearance/previous_theme", themes.DEFAULT_THEME)))
             return
         self.preferences.setValue("appearance/previous_theme", themes.current().name)
         unlocked = self._unlocked_names() | {name}
         self.preferences.setValue("appearance/unlocked", ",".join(sorted(unlocked)))
         self._set_theme(name)
-        self.statusBar().showMessage(f"🔓  {name} mode", 4000)
+        self.statusBar().showMessage(f"{name} mode unlocked", 4000)
 
     def _party(self) -> None:
         """Flash through the themes for a few seconds, then go back to yours."""
         if self._party_timer is not None:
             return
         original = themes.current().name
-        names = [t.name for t in self._visible_themes() if not t.light]
+        names = [t.name for t in self._visible_themes() if not t.light and not self._theme_locked(t)]
         state = {"i": 0}
         timer = QTimer(self)
         self._party_timer = timer
@@ -5056,7 +6651,7 @@ class MainWindow(QMainWindow):
 
         timer.timeout.connect(tick)
         timer.start(380)
-        self.statusBar().showMessage("🎉  Party mode", 3000)
+        self.statusBar().showMessage("Party mode", 3000)
 
     def _show_stats(self) -> None:
         games = self.database.list_games()
@@ -5072,7 +6667,7 @@ class MainWindow(QMainWindow):
             lines.append(f"Most played: {top.title} ({play_time(top.total_play_seconds)})")
         pops = int(self.preferences.value("appearance/pops", 0))
         if pops:
-            lines.append(f"{pops} bubbles popped 🫧")
+            lines.append(f"{pops} bubbles popped")
         QMessageBox.information(self, "Your library in numbers", "\n".join(lines))
 
     def _show_credits(self) -> None:
@@ -5082,13 +6677,13 @@ class MainWindow(QMainWindow):
             "LNKR-SHOCK ULTIMA\n\n"
             "Placeify is based on Placeify by oofdec (MIT license).\n"
             "Built with PySide6 (Qt), pygame, psutil and Supabase.\n"
-            "Chudbait is a love letter to the Frutiger Aero era. 🫧",
+            "Chudbait is a love letter to the Frutiger Aero era.",
         )
 
     def _bubble_popped(self) -> None:
         total = int(self.preferences.value("appearance/pops", 0)) + 1
         self.preferences.setValue("appearance/pops", total)
-        messages = {10: "🫧  10 bubbles popped", 25: "🫧  Bubble master: 25 popped!", 100: "🫧  Bubble legend: 100 popped!"}
+        messages = {10: "10 bubbles popped", 25: "Bubble master: 25 popped", 100: "Bubble legend: 100 popped"}
         if total in messages:
             self.statusBar().showMessage(messages[total], 4000)
 
@@ -5096,7 +6691,8 @@ class MainWindow(QMainWindow):
 
     def _grid_columns(self) -> int:
         side = self.side_nav.width() + 20 if self.side_nav.isVisible() else 0
-        return max(2, (self.width() - 100 - side) // (GameTile.cell_width() + 14))
+        view = str(self.preferences.value("library/view", "grid"))
+        return max(1, (self.width() - 100 - side) // (_card_width(view) + 10))
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -5113,7 +6709,7 @@ class MainWindow(QMainWindow):
             and not getattr(self, "is_detail_page", False)
             and QApplication.activeModalWidget() is None
             and self._built_columns
-            and str(self.preferences.value("library/view", "grid")) != "list"
+            and str(self.preferences.value("library/view", "grid")) not in ("list", "hub")
             and self._grid_columns() != self._built_columns
         ):
             self._rebuild_view()
@@ -5132,15 +6728,21 @@ class MainWindow(QMainWindow):
     def _update_clock(self) -> None:
         use_24h = self.preferences.value("general/clock_24h", False, type=bool)
         self.clock_label.setText(time.strftime("%a  %H:%M" if use_24h else "%a  %I:%M %p"))
+        self._auto_theme_tick()
 
     def _restyle_chrome(self) -> None:
         self.setStyleSheet(self._window_style())
-        set_style(self.logo_label, self.LOGO_STYLE)
+        if self.logo_label.pixmap() is None or self.logo_label.pixmap().isNull():
+            set_style(self.logo_label, self.LOGO_STYLE)
         set_style(self.resume_button, self.RESUME_STYLE)
         self.ambient.set_aero(themes.current().aero)
         self.centralWidget().update()  # the glowing background repaints in the new colours
 
     def _set_theme(self, name: str) -> None:
+        chosen = next((t for t in themes.THEMES if t.name == name), None)
+        if chosen is not None and self._theme_locked(chosen):
+            self.statusBar().showMessage(f"{name} unlocks with the {chosen.unlock} achievement", 4000)
+            return
         themes.set_current(name)
         self.preferences.setValue("general/theme", name)
         self._restyle_chrome()
@@ -5166,7 +6768,14 @@ class MainWindow(QMainWindow):
     # -- full screen for games ------------------------------------------------------------
 
     def _start_window_fit(self, launch) -> None:
-        if not self.preferences.value("general/fullscreen_games", True, type=bool):
+        choice = ""
+        try:
+            choice = self.database.get_game_options(launch.game_id).get("fullscreen", "")
+        except sqlite3.Error:
+            pass
+        if choice == "off":
+            return
+        if choice != "on" and not self.preferences.value("general/fullscreen_games", True, type=bool):
             return
         self._fit = {
             "launch": launch,
@@ -5312,7 +6921,7 @@ class MainWindow(QMainWindow):
         number = len(self._order_picked) + 1
         try:
             if self._order_button is not None:
-                self._order_button.setText("✖  Cancel" if self._order_active else "🔀  Change order")
+                self._order_button.setText("Cancel" if self._order_active else "Change order")
             if self._order_label is not None:
                 if self._order_active:
                     self._order_label.setText(
@@ -5476,7 +7085,7 @@ class MainWindow(QMainWindow):
             row_layout = QHBoxLayout(row)
             row_layout.setContentsMargins(0, 0, 0, 0)
             row_layout.setSpacing(8)
-            name = QLabel(f"{network.bars}   {network.ssid}" + ("   🔒" if network.secured else ""))
+            name = QLabel(f"{network.bars}   {network.ssid}" + ("   secured" if network.secured else ""))
             set_style(name, 
                 f"font-size: 15px; font-weight: 700;{' color: ' + ACCENT_HEX + ';' if network.connected else ''}"
             )
@@ -5576,6 +7185,14 @@ class MainWindow(QMainWindow):
         timer again while its own callback is still running, so a dialog opened straight
         from the poll callback froze the controller until the mouse was used.
         """
+        splash = getattr(self, "_splash", None)
+        if splash is not None:
+            try:
+                if splash.isVisible():
+                    splash.activate()  # any button leaves the start screen; nothing else reacts
+                    return
+            except RuntimeError:
+                self._splash = None
         self._hide_cursor()  # using the controller hides the mouse pointer
         QTimer.singleShot(0, lambda: self._controller_action(action))
 
@@ -5700,6 +7317,9 @@ class MainWindow(QMainWindow):
         if action in {"up", "left", "down", "right"}:
             current = self._controller_focus(active, popup)
             root = active or self
+            if current is None and popup is None and active is None and action in ("up", "down"):
+                self._scroll_page(action)  # nothing is focused: still let the page scroll
+                return
             if current is None or (popup is None and current.window() is not root):
                 return
             if (
@@ -5737,7 +7357,7 @@ class MainWindow(QMainWindow):
                     ),
                 )
                 return
-            self._move_focus(root, current, action)
+            self._move_focus(root, current, action, self._page_scroll_area() if root is self else None)
             return
         if action == "select":
             focused = self._controller_focus(active, popup)
@@ -5783,7 +7403,7 @@ class MainWindow(QMainWindow):
         return None
 
     @staticmethod
-    def _move_focus(root: QWidget, current: QWidget, direction: str) -> None:
+    def _move_focus(root: QWidget, current: QWidget, direction: str, fallback=None) -> None:
         current_center = current.mapToGlobal(current.rect().center())
         candidates: list[tuple[float, QWidget]] = []
         for candidate in root.findChildren(QWidget):
@@ -5808,8 +7428,54 @@ class MainWindow(QMainWindow):
             else:
                 continue
             candidates.append((score, candidate))
-        if candidates:
-            MainWindow._focus_widget(min(candidates, key=lambda item: item[0])[1])
+        target = min(candidates, key=lambda item: item[0])[1] if candidates else None
+        if direction in ("up", "down"):
+            # Pages with long stretches of plain text (achievements, history) have little to
+            # focus on, so up/down scrolls the page until the next control comes into view.
+            scroll = None
+            ancestor = current.parentWidget()
+            while ancestor is not None and scroll is None:
+                if isinstance(ancestor, QScrollArea):
+                    scroll = ancestor
+                ancestor = ancestor.parentWidget()
+            if scroll is None:
+                scroll = fallback  # focus is outside the page (the menu bar): scroll the page
+            if scroll is not None:
+                bar = scroll.verticalScrollBar()
+                view = scroll.viewport()
+                top = view.mapToGlobal(view.rect().topLeft()).y()
+                bottom = view.mapToGlobal(view.rect().bottomLeft()).y()
+                visible = False
+                if target is not None:
+                    y = target.mapToGlobal(target.rect().center()).y()
+                    visible = top + 20 <= y <= bottom - 20
+                if not visible:
+                    step = max(120, view.height() // 2)
+                    before = bar.value()
+                    bar.setValue(before + (step if direction == "down" else -step))
+                    if bar.value() != before:
+                        return
+        if target is not None:
+            MainWindow._focus_widget(target)
+
+    def _page_scroll_area(self) -> QScrollArea | None:
+        """The scroll area that holds the visible page's content (the one with the most to scroll)."""
+        page = self.stack.currentWidget()
+        if page is None:
+            return None
+        areas = [page] if isinstance(page, QScrollArea) else []
+        areas += page.findChildren(QScrollArea)
+        areas = [a for a in areas if a.isVisible() and a.verticalScrollBar().maximum() > 0]
+        return max(areas, key=lambda a: a.verticalScrollBar().maximum()) if areas else None
+
+    def _scroll_page(self, direction: str) -> None:
+        area = self._page_scroll_area()
+        if area is None:
+            self._focus_first_control()
+            return
+        bar = area.verticalScrollBar()
+        step = max(120, area.viewport().height() // 2)
+        bar.setValue(bar.value() + (step if direction == "down" else -step))
 
     def _cycle_section(self, direction: int) -> None:
         index = SECTIONS.index(self.section)

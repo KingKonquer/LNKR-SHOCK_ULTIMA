@@ -180,6 +180,11 @@ class ControllerInput:
         """Device numbers in player order, for emulators that pick controllers by number."""
         return [pad.index for pad in self.pads]
 
+    def player_indices_first(self, key: str) -> list[int]:
+        """Device numbers in player order, with the controller ``key`` moved to player 1."""
+        pads = sorted(self.pads, key=lambda pad: 0 if pad.key == key else 1)
+        return [pad.index for pad in pads]
+
     def pad_info(self) -> list[dict]:
         return [
             {

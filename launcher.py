@@ -118,6 +118,7 @@ class LaunchManager:
         self.close_steam_when_done = True
         self.auto_pads = True  # give emulators the controller player order
         self.pad_indices = None  # callable returning controller numbers in player order
+        self.pad_indices_first = None  # callable(key) -> numbers with that controller first
 
     def launch(
         self, game: Game, profile: EmulatorProfile | None, started_steam: bool = False
@@ -125,10 +126,25 @@ class LaunchManager:
         if self.current_launch() is not None:
             raise ValueError("A game is already open. Close it before starting another.")
         command, cwd = launch_spec(game, profile)
+        extra = self.database.get_game_options(game.id).get("extra_arguments", "")
+        if extra:
+            try:
+                extra_list = shlex.split(extra, posix=False)
+            except ValueError:
+                extra_list = extra.split()
+            extra_list = [a[1:-1] if len(a) > 1 and a[0] == a[-1] == '"' else a for a in extra_list]
+            if len(command) > 1 and command[-1] == str(game.path):
+                command = [*command[:-1], *extra_list, command[-1]]
+            else:
+                command = [*command, *extra_list]
         if self.auto_pads and self.pad_indices is not None and profile is not None:
+            indices = self.pad_indices()
+            first = self.database.get_game_options(game.id).get("pad_first", "")
+            if first and self.pad_indices_first is not None:
+                indices = self.pad_indices_first(first)
             command = padsetup.adapt_command(
                 command,
-                self.pad_indices(),
+                indices,
                 Path(self.database.data_directory) / "controllers",
             )
         session_id = self.database.start_play_session(game.id, 0)

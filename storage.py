@@ -20,6 +20,7 @@ DEFAULT_PROFILES = (
     ("RetroArch - Arcade", ("Arcade",), "-L {core} {game}"),
     ("Dolphin", ("GameCube", "Wii"), "-e {game}"),
     ("Eden", ("Nintendo Switch",), "{game}"),
+    ("RPCS3", ("PS3", "PlayStation 3"), "--no-gui {game}"),
 )
 
 
@@ -146,6 +147,21 @@ class LibraryDatabase:
             self.connection.execute(
                 "ALTER TABLE games ADD COLUMN background_artwork_path TEXT"
             )
+        option_columns = {
+            row["name"] for row in self.connection.execute("PRAGMA table_info(game_options)")
+        }
+        for column, ddl in (
+            ("extra_arguments", "TEXT NOT NULL DEFAULT ''"),
+            ("fullscreen", "TEXT NOT NULL DEFAULT ''"),
+            ("notes", "TEXT NOT NULL DEFAULT ''"),
+            ("tags", "TEXT NOT NULL DEFAULT ''"),
+            ("queue_order", "INTEGER NOT NULL DEFAULT 0"),
+            ("status", "TEXT NOT NULL DEFAULT ''"),
+            ("pad_first", "TEXT NOT NULL DEFAULT ''"),
+            ("save_path", "TEXT NOT NULL DEFAULT ''"),
+        ):
+            if column not in option_columns:
+                self.connection.execute(f"ALTER TABLE game_options ADD COLUMN {column} {ddl}")
         self.connection.commit()
 
     def ensure_default_profiles(self) -> None:
@@ -330,6 +346,107 @@ class LibraryDatabase:
                 (game_id, int(required)),
             )
 
+    def get_game_options(self, game_id: int) -> dict:
+        row = self.connection.execute(
+            "SELECT * FROM game_options WHERE game_id = ?", (game_id,)
+        ).fetchone()
+        if row is None:
+            return {"extra_arguments": "", "fullscreen": "", "notes": "", "tags": "",
+                    "queue_order": 0, "status": "", "pad_first": "", "save_path": ""}
+        result = {key: row[key] or "" for key in ("extra_arguments", "fullscreen", "notes", "tags", "status", "pad_first", "save_path")}
+        result["queue_order"] = int(row["queue_order"] or 0)
+        return result
+
+    def _ensure_options_row(self, game_id: int) -> None:
+        self.connection.execute("INSERT OR IGNORE INTO game_options (game_id) VALUES (?)", (game_id,))
+
+    def set_pad_first(self, game_id: int, key: str) -> None:
+        with self.connection:
+            self._ensure_options_row(game_id)
+            self.connection.execute("UPDATE game_options SET pad_first = ? WHERE game_id = ?", (key, game_id))
+
+    def set_save_path(self, game_id: int, path: str) -> None:
+        with self.connection:
+            self._ensure_options_row(game_id)
+            self.connection.execute("UPDATE game_options SET save_path = ? WHERE game_id = ?", (path.strip(), game_id))
+
+    def all_game_status(self) -> dict[int, str]:
+        rows = self.connection.execute("SELECT game_id, status FROM game_options WHERE status != ''")
+        return {int(r["game_id"]): r["status"] for r in rows}
+
+    def set_status(self, game_id: int, status: str) -> None:
+        with self.connection:
+            self._ensure_options_row(game_id)
+            self.connection.execute("UPDATE game_options SET status = ? WHERE game_id = ?", (status, game_id))
+
+    def queue_ids(self) -> list[int]:
+        rows = self.connection.execute(
+            "SELECT game_id FROM game_options WHERE queue_order > 0 ORDER BY queue_order, game_id"
+        ).fetchall()
+        return [int(r["game_id"]) for r in rows]
+
+    def _write_queue(self, ids: list[int]) -> None:
+        with self.connection:
+            self.connection.execute("UPDATE game_options SET queue_order = 0")
+            for position, game_id in enumerate(ids, start=1):
+                self._ensure_options_row(game_id)
+                self.connection.execute(
+                    "UPDATE game_options SET queue_order = ? WHERE game_id = ?", (position, game_id)
+                )
+
+    def queue_add(self, game_id: int) -> None:
+        ids = self.queue_ids()
+        if game_id not in ids:
+            self._write_queue(ids + [game_id])
+
+    def queue_remove(self, game_id: int) -> None:
+        self._write_queue([i for i in self.queue_ids() if i != game_id])
+
+    def queue_move(self, game_id: int, delta: int) -> None:
+        ids = self.queue_ids()
+        if game_id not in ids:
+            return
+        old = ids.index(game_id)
+        new = max(0, min(len(ids) - 1, old + delta))
+        ids.insert(new, ids.pop(old))
+        self._write_queue(ids)
+
+    def set_game_options(self, game_id: int, extra_arguments: str = "", fullscreen: str = "",
+                         notes: str = "", tags: str = "") -> None:
+        if fullscreen not in ("", "on", "off"):
+            fullscreen = ""
+        with self.connection:
+            self.connection.execute(
+                """
+                INSERT INTO game_options (game_id, extra_arguments, fullscreen, notes, tags)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(game_id) DO UPDATE SET
+                    extra_arguments = excluded.extra_arguments,
+                    fullscreen = excluded.fullscreen,
+                    notes = excluded.notes,
+                    tags = excluded.tags
+                """,
+                (game_id, extra_arguments.strip(), fullscreen, notes.strip(), tags.strip()),
+            )
+
+    def all_game_tags(self) -> dict[int, list[str]]:
+        result: dict[int, list[str]] = {}
+        for row in self.connection.execute("SELECT game_id, tags FROM game_options WHERE tags != ''"):
+            result[row["game_id"]] = [t.strip() for t in row["tags"].split(",") if t.strip()]
+        return result
+
+    def play_sessions_since(self, days: int = 400) -> list[dict]:
+        rows = self.connection.execute(
+            """
+            SELECT s.game_id, g.title, g.platform, s.started_at, s.elapsed_seconds
+            FROM play_sessions s JOIN games g ON g.id = s.game_id
+            WHERE s.started_at >= datetime('now', ?)
+            ORDER BY s.started_at DESC
+            """,
+            (f"-{int(days)} days",),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
     def get_game(self, game_id: int) -> Game | None:
         row = self.connection.execute(
             "SELECT * FROM games WHERE id = ?", (game_id,)
@@ -376,6 +493,15 @@ class LibraryDatabase:
             f"SELECT * FROM games{where} ORDER BY {order}", parameters
         )
         return [self._game(row) for row in rows]
+
+    def rename_game(self, game_id: int, title: str) -> None:
+        title = " ".join(title.split())
+        if not title:
+            raise ValueError("The title cannot be empty.")
+        with self.connection:
+            cursor = self.connection.execute("UPDATE games SET title = ? WHERE id = ?", (title, game_id))
+            if cursor.rowcount == 0:
+                raise ValueError(f"Game {game_id} does not exist.")
 
     def update_game_metadata(
         self,
